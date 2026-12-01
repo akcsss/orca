@@ -313,6 +313,7 @@ export function NativeChatMessageList({
     sessionId: session.sessionId,
     ready: session.readPhase === 'ready',
     isVisible,
+    virtualItems: transcriptWindow.virtualItems,
     loadEarlier: olderHistory.loadEarlier,
     holdHistory: historyRetention.leaveEnd,
     releaseHistory: historyRetention.returnToEnd,

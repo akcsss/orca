@@ -52,6 +52,33 @@ function readingPositionOf(
   return messageId ? { messageId, offset: Math.max(0, top - drawnTop) } : null
 }
 
+function readingPositionFromVirtualItems(
+  scrollTop: number,
+  virtualItems: readonly { index: number; start: number; end: number }[],
+  messageIdAt: (index: number) => string | null,
+  waitingMessageIdAt: (index: number) => string | null
+): NativeChatReadingPosition | null {
+  if (virtualItems.length === 0) {
+    const waitingId = waitingMessageIdAt(0)
+    return waitingId ? { messageId: waitingId, offset: 0 } : null
+  }
+  let anchor = virtualItems.at(-1)!
+  for (const item of virtualItems) {
+    anchor = item
+    if (item.end > scrollTop) {
+      break
+    }
+  }
+  if (anchor.end <= scrollTop) {
+    const waitingId = waitingMessageIdAt(0)
+    if (waitingId) {
+      return { messageId: waitingId, offset: 0 }
+    }
+  }
+  const messageId = messageIdAt(anchor.index)
+  return messageId ? { messageId, offset: Math.max(0, scrollTop - anchor.start) } : null
+}
+
 /** Remembers the reading position when a reader away from the end leaves; a later fresh mount jumps back to it. */
 export function useNativeChatReadingPosition({
   positionKey,
@@ -59,6 +86,7 @@ export function useNativeChatReadingPosition({
   ready,
   scrollRef,
   readerAtEnd,
+  virtualItems,
   messageIdAt,
   waitingMessageIdAt,
   jumpTo,
@@ -70,6 +98,7 @@ export function useNativeChatReadingPosition({
   ready: boolean
   scrollRef: React.RefObject<HTMLDivElement | null>
   readerAtEnd: () => boolean
+  virtualItems?: readonly { index: number; start: number; end: number }[]
   /** The message a transcript row shows, for rows of any kind. */
   messageIdAt: (index: number) => string | null
   /** The message a waiting row shows. */
@@ -92,16 +121,47 @@ export function useNativeChatReadingPosition({
   const restoringRef = useRef<NativeChatReadingPosition | null>(null)
   // A restore that never read history: its bookmark waits for a later remount unless the reader moves on.
   const gaveUpRef = useRef(false)
-  const latest = useRef({ readerAtEnd, jumpTo, messageIdAt, waitingMessageIdAt, onGiveUp })
-  // Cached detached position from scroll events, used if a slot swap replaces DOM rows before cleanup runs.
-  const cachedDetachedRef = useRef<{
+  const latest = useRef({
+    readerAtEnd,
+    virtualItems,
+    jumpTo,
+    messageIdAt,
+    waitingMessageIdAt,
+    onGiveUp
+  })
+  // Last detached scrollTop recorded passively with zero DOM queries, so a slot swap still knows the outgoing offset.
+  const detachedScrollTopRef = useRef<{
     tabId: string
     key: string
-    position: NativeChatReadingPosition | null
+    scrollTop: number | null
+  } | null>(null)
+  // Outgoing chat's virtualizer snapshot kept for slot-swap cleanup after the incoming chat commits.
+  const outgoingSnapshotRef = useRef<{
+    tabId: string
+    key: string
+    virtualItems: readonly { index: number; start: number; end: number }[] | undefined
+    messageIdAt: (index: number) => string | null
+    waitingMessageIdAt: (index: number) => string | null
   } | null>(null)
   const lastTabIdRef = useRef<string | undefined>(tab?.tabId)
   useLayoutEffect(() => {
-    latest.current = { readerAtEnd, jumpTo, messageIdAt, waitingMessageIdAt, onGiveUp }
+    latest.current = {
+      readerAtEnd,
+      virtualItems,
+      jumpTo,
+      messageIdAt,
+      waitingMessageIdAt,
+      onGiveUp
+    }
+    if (tab && isVisible && ready) {
+      outgoingSnapshotRef.current = {
+        tabId: tab.tabId,
+        key,
+        virtualItems,
+        messageIdAt,
+        waitingMessageIdAt
+      }
+    }
   })
   // Swapping a persistent slot to another chat tab starts a fresh restore; switching transcripts within the same tab keeps freshMountRef.
   useLayoutEffect(() => {
@@ -116,36 +176,31 @@ export function useNativeChatReadingPosition({
   useLayoutEffect(() => {
     gaveUpRef.current = false
   }, [key])
-  // Track detached scroll position passively so a slot swap still has the outgoing chat's position after commit.
+  // Record only the numeric scrollTop on scroll (zero DOM queries or layout reads) for slot-swap restoration.
   useEffect(() => {
     const container = scrollRef.current
     if (!isVisible || !ready || !tab || !container) {
       return
     }
-    let frame = 0
-    const capture = (): void => {
-      frame = 0
-      const position = !latest.current.readerAtEnd()
-        ? readingPositionOf(
-            container,
-            latest.current.messageIdAt,
-            latest.current.waitingMessageIdAt
-          )
-        : null
-      cachedDetachedRef.current = { tabId: tab.tabId, key, position }
-    }
     const onScroll = (): void => {
-      if (frame === 0) {
-        frame = requestAnimationFrame(capture)
+      if (latest.current.readerAtEnd()) {
+        if (detachedScrollTopRef.current?.scrollTop !== null) {
+          detachedScrollTopRef.current = { tabId: tab.tabId, key, scrollTop: null }
+        }
+        return
+      }
+      detachedScrollTopRef.current = {
+        tabId: tab.tabId,
+        key,
+        scrollTop: container.scrollTop
       }
     }
     container.addEventListener('scroll', onScroll, { passive: true })
     return () => {
       container.removeEventListener('scroll', onScroll)
-      cancelAnimationFrame(frame)
     }
   }, [isVisible, ready, tab, key, scrollRef])
-  // Leaving reads the rows while they are still laid out, before a hide takes them off the page.
+  // Leaving computes the bookmark from the outgoing virtualizer snapshot (or DOM on hide/unmount).
   useLayoutEffect(() => {
     const container = scrollRef.current
     if (!isVisible || !ready || !tab) {
@@ -156,17 +211,39 @@ export function useNativeChatReadingPosition({
         restoringRef.current = null
         return
       }
-      const cached = cachedDetachedRef.current
-      const next =
-        cached && cached.tabId === tab.tabId && cached.key === key
-          ? cached.position
-          : container && !latest.current.readerAtEnd()
-            ? readingPositionOf(
-                container,
-                latest.current.messageIdAt,
-                latest.current.waitingMessageIdAt
-              )
-            : null
+      const recorded = detachedScrollTopRef.current
+      const snapshot = outgoingSnapshotRef.current
+      let next: NativeChatReadingPosition | null = null
+      if (
+        recorded &&
+        recorded.tabId === tab.tabId &&
+        recorded.key === key &&
+        recorded.scrollTop !== null &&
+        snapshot &&
+        snapshot.tabId === tab.tabId &&
+        snapshot.key === key &&
+        snapshot.virtualItems !== undefined
+      ) {
+        next = readingPositionFromVirtualItems(
+          recorded.scrollTop,
+          snapshot.virtualItems,
+          snapshot.messageIdAt,
+          snapshot.waitingMessageIdAt
+        )
+      } else if (
+        recorded &&
+        recorded.tabId === tab.tabId &&
+        recorded.key === key &&
+        recorded.scrollTop === null
+      ) {
+        next = null
+      } else if (container && !latest.current.readerAtEnd()) {
+        next = readingPositionOf(
+          container,
+          latest.current.messageIdAt,
+          latest.current.waitingMessageIdAt
+        )
+      }
       if (next === null && (freshMountRef.current || gaveUpRef.current)) {
         return
       }

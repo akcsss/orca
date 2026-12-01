@@ -130,14 +130,17 @@ export const MemoizedMarkdown = React.memo(function DeferredMarkdown({
     [authoredCodeFenceSource, drawn]
   )
   const mathLoaded = isChatMathTypesetterLoaded()
-  const needsUnloadedMath =
-    math && !mathLoaded && (drawn.includes('$') || drawn.includes('\\(') || drawn.includes('\\['))
-  const canUseHastCache =
+  const eligibleForHastCache =
     cacheKeyPrefix !== undefined &&
     !block?.tree &&
     fadeFrom === undefined &&
-    !needsUnloadedMath &&
     drawn.length <= MAX_CACHED_HAST_SOURCE_LENGTH
+  const needsUnloadedMath =
+    eligibleForHastCache &&
+    math &&
+    !mathLoaded &&
+    (drawn.includes('$') || drawn.includes('\\(') || drawn.includes('\\['))
+  const canUseHastCache = eligibleForHastCache && !needsUnloadedMath
   const mathCacheFlag = math ? (mathLoaded ? 'm1' : 'm0') : 'm-'
   const markdown = canUseHastCache ? (
     renderCachedCommentMarkdown({

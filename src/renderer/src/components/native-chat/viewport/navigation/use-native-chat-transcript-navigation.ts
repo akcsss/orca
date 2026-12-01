@@ -93,6 +93,7 @@ export function useNativeChatNavigation({
   sessionId,
   ready = true,
   isVisible,
+  virtualItems,
   loadEarlier,
   holdHistory,
   releaseHistory,
@@ -119,6 +120,7 @@ export function useNativeChatNavigation({
   sessionId?: string | null
   ready?: boolean
   isVisible: boolean
+  virtualItems?: readonly { index: number; start: number; end: number }[]
   loadEarlier: () => Promise<NativeChatOlderPageResult>
   /** Keeps paged history loaded while the reader stays at the end. */
   holdHistory: () => void
@@ -225,6 +227,7 @@ export function useNativeChatNavigation({
     ready,
     scrollRef,
     readerAtEnd,
+    virtualItems,
     messageIdAt: (index) => nativeChatSlotKeyAt(slots, index),
     waitingMessageIdAt: (index) => nativeChatSlotKeyAt(waitingSlots, index),
     jumpTo: ({ messageId, offset }, settled, budget) =>
