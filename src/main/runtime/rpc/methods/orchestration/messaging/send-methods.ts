@@ -291,7 +291,11 @@ export const ORCHESTRATION_SEND_METHODS = [
           params.type === 'worker_done' ? settledDispatchId(sent) : undefined
         )
         // Read only once the mail is stored: an await before it could let the worker settle and miss it.
-        return federatedTarget || params.type === 'worker_done' || params.type === 'heartbeat'
+        // --interrupt skips the post-send hold probe so it never cold-opens a chat or reads journal snapshots.
+        return federatedTarget ||
+          params.interrupt ||
+          params.type === 'worker_done' ||
+          params.type === 'heartbeat'
           ? sent
           : withDeliveryHoldWarning(sent, runtime, db, to, takenByWaiter)
       }
