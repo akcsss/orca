@@ -23,6 +23,7 @@ import {
 } from './terminal-delivery-watchdog'
 import { recordTerminalFreezeBreadcrumb } from '../../render-health/diagnostics/terminal-freeze-breadcrumbs'
 import { installTerminalFreezeReport } from '../../render-health/diagnostics/terminal-freeze-report'
+import { recordTerminalResizeRoundTripAckReceived } from '../../render-health/diagnostics/terminal-resize-roundtrip-timing'
 import {
   bufferPtyShutdownData,
   bufferPtyShutdownReplayData,
@@ -214,6 +215,12 @@ function attachPtySecondaryPushListeners(unsubscribes: (() => void)[]): void {
   })
   if (unsubscribeResync) {
     unsubscribes.push(unsubscribeResync)
+  }
+  const unsubscribeResizeAck = window.api.pty.onResizeAck?.((payload) => {
+    recordTerminalResizeRoundTripAckReceived(payload)
+  })
+  if (unsubscribeResizeAck) {
+    unsubscribes.push(unsubscribeResizeAck)
   }
   // Why: tell main the pty:data listener is live; until it fires, bytes to a listener-less page are dropped-but-counted and pin the delivery gate.
   window.api.pty.rendererDispatcherReady?.()

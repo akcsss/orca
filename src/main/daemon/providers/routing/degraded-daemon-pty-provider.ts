@@ -134,6 +134,23 @@ export class DegradedDaemonPtyProvider implements IPtyProvider {
     this.providerFor(id).resize(id, cols, rows)
   }
 
+  async resizeWithAck(
+    id: string,
+    cols: number,
+    rows: number
+  ): Promise<{
+    via: 'daemon' | 'local'
+    daemonReceivedAtMs?: number
+    daemonApplyMs?: number
+  }> {
+    const provider = this.providerFor(id)
+    if (provider.resizeWithAck) {
+      return await provider.resizeWithAck(id, cols, rows)
+    }
+    provider.resize(id, cols, rows)
+    return { via: 'local' }
+  }
+
   pauseProducer(id: string): void {
     this.providerFor(id).pauseProducer?.(id)
   }

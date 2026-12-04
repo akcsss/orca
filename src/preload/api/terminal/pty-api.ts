@@ -25,6 +25,7 @@ import type {
   PtySessionLifecycle
 } from '../../../shared/terminal/pty/lifecycle/pty-listed-session'
 import type { PtyMainDeliveryDiagnostics } from '../../../shared/terminal/pty/diagnostics/pty-delivery-diagnostics'
+import type { PtyResizeAckPayload } from '../../../shared/terminal/pty/diagnostics/pty-resize-roundtrip-diagnostics'
 import type { PtyModelRestoreNeededEvent } from '../../../shared/terminal/replay/pty-model-restore-marker'
 import type {
   PtyRendererDeliveryHealthReply,
@@ -132,7 +133,8 @@ export type PtyApi = PtyPaneAttachApi & {
     enter: boolean
   ) => Promise<{ allowed: true; text: string; enter: boolean } | { allowed: false }>
   onWriteUnavailable?: (callback: (payload: { id: string }) => void) => () => void
-  resize: (id: string, cols: number, rows: number) => void
+  resize: (id: string, cols: number, rows: number, traceId?: number) => void
+  onResizeAck?: (callback: (payload: PtyResizeAckPayload) => void) => () => void
   claimViewport: (id: string, cols: number, rows: number) => void
   /** Who besides this window is viewing or typing into these PTYs; empty for unknown ids. */
   getTerminalAttention: (ids: string[]) => Promise<Record<string, RuntimeTerminalAttention>>

@@ -10,6 +10,10 @@ import { createPtyOutputProcessor } from '../output/pty-output-processor'
 import { createPtyPreconnectInputBuffer } from '../input/pty-preconnect-input-buffer'
 import type { IpcPtyTransportOptions, PtyTransport } from '../pty-transport-types'
 import type { TerminalInputKind } from '../../../../../../shared/terminal/input/terminal-input-kind'
+import {
+  beginTerminalResizeRoundTrip,
+  clearTerminalResizeRoundTripForPty
+} from '../../render-health/diagnostics/terminal-resize-roundtrip-timing'
 
 export function createIpcPtyTransport(opts: IpcPtyTransportOptions = {}): PtyTransport {
   const {
@@ -76,6 +80,7 @@ export function createIpcPtyTransport(opts: IpcPtyTransportOptions = {}): PtyTra
     getCallbacks: () => storedCallbacks,
     getSuppressAttentionEvents: () => suppressAttentionEvents,
     markExited: () => {
+      clearTerminalResizeRoundTripForPty(ptyId)
       localMetadata.onExit(ptyId)
       advancePtyLifecycle()
       lastExitGeneration = lifecycleGeneration
@@ -207,6 +212,7 @@ export function createIpcPtyTransport(opts: IpcPtyTransportOptions = {}): PtyTra
       ptyId = null
       handlers.clearAccumulatedState()
       if (id) {
+        clearTerminalResizeRoundTripForPty(id)
         localMetadata.onExit(id)
         try {
           window.api.pty.kill(id)
@@ -223,6 +229,7 @@ export function createIpcPtyTransport(opts: IpcPtyTransportOptions = {}): PtyTra
       handlers.clearAccumulatedState()
       preconnectInputBuffer?.clear()
       if (ptyId) {
+        clearTerminalResizeRoundTripForPty(ptyId)
         if (options?.preserveExitObserver === false) {
           handlers.unregisterAll(ptyId)
         } else {
@@ -289,7 +296,15 @@ export function createIpcPtyTransport(opts: IpcPtyTransportOptions = {}): PtyTra
       if (!connected || !ptyId) {
         return false
       }
-      window.api.pty.resize(ptyId, cols, rows)
+      const traceId =
+        typeof window.api.pty.onResizeAck === 'function'
+          ? beginTerminalResizeRoundTrip(ptyId, cols, rows)
+          : undefined
+      if (traceId === undefined) {
+        window.api.pty.resize(ptyId, cols, rows)
+      } else {
+        window.api.pty.resize(ptyId, cols, rows, traceId)
+      }
       if (meta?.claim) {
         window.api.pty.claimViewport(ptyId, cols, rows)
       }
