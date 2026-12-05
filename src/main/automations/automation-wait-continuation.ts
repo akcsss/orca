@@ -123,7 +123,12 @@ export async function heardFromCaller(
   callerSessionId: string | undefined,
   wait: NewWait
 ): Promise<string[]> {
-  if (!callerSessionId || !wait.once || wait.bot?.runsIn !== 'chat') {
+  if (
+    !callerSessionId ||
+    !wait.once ||
+    wait.bot?.runsIn !== 'chat' ||
+    prStateSubjects(wait).size === 0
+  ) {
     return []
   }
   await runtime.ensureStructuredAgentSessionHost().catch(() => undefined)
