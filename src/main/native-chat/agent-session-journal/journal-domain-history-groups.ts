@@ -20,6 +20,7 @@ import { readJournalDomainClientItems } from './journal-domain-item-presentation
 import { readJournalDomainStopStates } from './journal-domain-item-display'
 import { itemSubmissions } from './journal-domain-history-after'
 import type { JournalDomainHistoryHead } from './journal-domain-history-page'
+import type { JournalOutcomeReadRow } from './replay/journal-read-row'
 import {
   admitJournalDomainHistoryGroups,
   journalDomainSequenceGroups,
@@ -31,6 +32,8 @@ type HistoryReaderForm = Pick<HistoryReader, 'form' | 'budgetBytes'> & {
   presentSubmission?: (send: AgentJournalSubmission) => AgentJournalSubmission
 }
 
+const STREAM_GROUP_CHUNK = 32
+
 /** Form only positional candidates through the first exact non-fitting sequence group. */
 export function formJournalDomainHistoryGroups(
   db: Database.Database,
@@ -38,7 +41,8 @@ export function formJournalDomainHistoryGroups(
   groups: readonly JournalDomainHistoryHeader[][],
   reader: HistoryReaderForm,
   forms: Map<string, HistoryItemForm>,
-  maxItemBytes = reader.budgetBytes
+  maxItemBytes = reader.budgetBytes,
+  streamGroups = false
 ): { groups: AgentJournalRenderItem[][]; submissions: AgentJournalSubmission[] } {
   const kept: AgentJournalRenderItem[][] = []
   const submissions: AgentJournalSubmission[] = []
@@ -54,19 +58,33 @@ export function formJournalDomainHistoryGroups(
         .map((header) => header.itemId)
     )
   )
-  const bodies = reader.presentSubmission
-    ? undefined
-    : new Map(
-        readJournalDomainClientItems(db, head, ids, forms, states).map((item) => [
-          item.itemId,
-          item
-        ])
-      )
+  let bodies =
+    reader.presentSubmission || streamGroups
+      ? undefined
+      : new Map(
+          readJournalDomainClientItems(db, head, ids, forms, states).map((item) => [
+            item.itemId,
+            item
+          ])
+        )
   if (bodies) {
     itemSubmissions(db, head, ids, undefined, ordinals, byItem)
   }
   let total = 0
-  for (const group of groups) {
+  for (let index = 0; index < groups.length; index += 1) {
+    const group = groups[index]!
+    if (streamGroups && !reader.presentSubmission && index % STREAM_GROUP_CHUNK === 0) {
+      const chunkIds = groups
+        .slice(index, index + STREAM_GROUP_CHUNK)
+        .flatMap((entry) => entry.map((header) => header.itemId))
+      bodies = new Map(
+        readJournalDomainClientItems(db, head, chunkIds, forms, states).map((item) => [
+          item.itemId,
+          item
+        ])
+      )
+      itemSubmissions(db, head, chunkIds, undefined, ordinals, byItem)
+    }
     const sends = bodies
       ? group.flatMap((header) => byItem.get(header.itemId) ?? [])
       : itemSubmissions(
@@ -119,7 +137,7 @@ export function materializeJournalDomainHistoryGroups(
   head: JournalDomainHistoryHead,
   window: readonly JournalDomainHistoryHeader[],
   reader: HistoryReaderForm,
-  options: { tailBudget: boolean; queuedImages: boolean }
+  options: { tailBudget: boolean; queuedImages: boolean; bounded?: boolean }
 ): { groups: AgentJournalRenderItem[][]; submissions: AgentJournalSubmission[] } {
   const budget = options.tailBudget
     ? Math.min(reader.budgetBytes, INITIAL_HISTORY_PAGE_CONTENT_BUDGET_BYTES)
@@ -127,9 +145,10 @@ export function materializeJournalDomainHistoryGroups(
   const pageReader: HistoryReaderForm =
     budget === reader.budgetBytes ? reader : { ...reader, budgetBytes: budget }
   const forms = new Map<string, HistoryItemForm>()
-  const admitted = options.queuedImages
-    ? { groups: [...journalDomainSequenceGroups(window)], oversized: false }
-    : admitJournalDomainHistoryGroups(window, budget, db, head, forms, reader.budgetBytes)
+  const admitted =
+    options.queuedImages || options.bounded
+      ? { groups: [...journalDomainSequenceGroups(window)], oversized: false }
+      : admitJournalDomainHistoryGroups(window, budget, db, head, forms, reader.budgetBytes)
   if (admitted.oversized) {
     const prefix = [head.sessionId, head.epoch] as const
     const firstIds = admitted.groups[0]!.map((header) => header.itemId)
@@ -146,6 +165,36 @@ export function materializeJournalDomainHistoryGroups(
     admitted.groups,
     pageReader,
     forms,
-    reader.budgetBytes
+    reader.budgetBytes,
+    Boolean(options.bounded)
   )
+}
+
+/** Drop live/hidden non-root child ids from forward events so own-agent reads never emit them as removals. */
+export function stripNonRootEventItems<T extends { rows: JournalOutcomeReadRow[] }>(
+  db: Database.Database,
+  head: JournalDomainHistoryHead,
+  since: T
+): T {
+  const allIds = [...new Set(since.rows.flatMap((row) => row.itemIds))]
+  if (allIds.length === 0) {
+    return since
+  }
+  const nonRoot = new Set(
+    db
+      .prepare(`SELECT item.item_id FROM json_each(?) wanted
+        CROSS JOIN journal_items item
+        WHERE item.session_id=? AND item.epoch=? AND item.item_id=wanted.value AND item.root=0`)
+      .all(JSON.stringify(allIds), head.sessionId, head.epoch)
+      .map((row) => String(row.item_id))
+  )
+  return nonRoot.size === 0
+    ? since
+    : {
+        ...since,
+        rows: since.rows.map((row) => ({
+          ...row,
+          itemIds: row.itemIds.filter((id) => !nonRoot.has(id))
+        }))
+      }
 }

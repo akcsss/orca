@@ -228,7 +228,8 @@ export function fittingJournalDomainEventCount(
   head: { sessionId: string; epoch: string },
   rows: readonly JournalReadRow[],
   budgetBytes: number,
-  forms: Map<string, HistoryItemForm>
+  forms: Map<string, HistoryItemForm>,
+  ownAgent = false
 ): { limit: number; states: ReadonlyMap<string, unknown>; orderedIds: string[] } {
   const touched = rows.map((row) =>
     row.kind === 'outcome'
@@ -241,7 +242,7 @@ export function fittingJournalDomainEventCount(
         CASE WHEN ${KNOWN_WIRE_SIZE_SQL} THEN 0
         ELSE ${JOURNAL_DOMAIN_HISTORY_SUBMISSION_BYTES} END AS submission_bytes FROM json_each(?) wanted
         CROSS JOIN journal_items item
-        WHERE item.session_id=? AND item.epoch=? AND item.item_id=wanted.value AND item.hidden=0`)
+        WHERE item.session_id=? AND item.epoch=? AND item.item_id=wanted.value AND item.hidden=0${ownAgent ? ' AND item.root=1' : ''}`)
       .all(JSON.stringify([...new Set(touched.flat())]), head.sessionId, head.epoch)
       .map((row) => [String(row.item_id), row])
   )
