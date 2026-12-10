@@ -7,17 +7,19 @@ import { useRemoteBrowserPageNavigation } from './use-remote-browser-page-naviga
 import type { BrowserTabInfo } from '../../../../../shared/browser/runtime/runtime-browser-contracts'
 import type { BrowserPage } from '../../../../../shared/browser/workspaces/browser-workspace-types'
 
-vi.mock('@/runtime/rpc/calls/runtime-rpc-call', () => ({
-  callRuntimeRpc: async (_target: unknown, _method: string, params: { url?: string }) => ({
-    url: params.url,
-    title: 'Inbox'
-  })
+const { callRuntimeRpc } = vi.hoisted(() => ({
+  callRuntimeRpc: vi.fn<(...args: [unknown, string, { url?: string }]) => Promise<unknown>>()
 }))
+vi.mock('@/runtime/rpc/calls/runtime-rpc-call', () => ({ callRuntimeRpc }))
 
 const INITIAL_HISTORY = useAppStore.getState().browserUrlHistory
 
 beforeEach(() => {
   useAppStore.setState({ browserUrlHistory: [] })
+  callRuntimeRpc.mockImplementation(async (_target, _method, params) => ({
+    url: params.url,
+    title: 'Inbox'
+  }))
 })
 
 afterEach(() => {
@@ -111,5 +113,42 @@ describe('remote page history visits', () => {
     expect(visits(INBOX)).toBeUndefined()
     await runRemoteNavigation('browser.goto', INBOX)
     expect(visits(INBOX)).toBe(1)
+  })
+
+  it('counts a goto once when the new URL is applied before the goto returns', async () => {
+    const SENT = 'https://example.com/sent'
+    let finishGoto = (): void => {}
+    callRuntimeRpc.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishGoto = () => resolve({ url: SENT, title: 'Sent' })
+        })
+    )
+    const { applyRemoteTabInfo, runRemoteNavigation } = mountNavigation()
+    applyRemoteTabInfo(tabInfo(INBOX, 'Inbox'))
+    const goto = runRemoteNavigation('browser.goto', SENT)
+    await vi.waitFor(() => expect(callRuntimeRpc).toHaveBeenCalled())
+    applyRemoteTabInfo(tabInfo(SENT, 'Sent'))
+    finishGoto()
+    await goto
+    expect(visits(SENT)).toBe(1)
+  })
+
+  it('counts nothing when a goto leaves the previous page showing', async () => {
+    callRuntimeRpc.mockResolvedValue({ url: INBOX, title: 'Inbox' })
+    const { applyRemoteTabInfo, runRemoteNavigation } = mountNavigation()
+    applyRemoteTabInfo(tabInfo(INBOX, 'Inbox'))
+    useAppStore.getState().removeBrowserHistoryEntry(INBOX)
+    await runRemoteNavigation('browser.goto', 'https://example.com/report.zip')
+    expect(useAppStore.getState().browserUrlHistory).toEqual([])
+  })
+
+  it('counts nothing when a goto fails', async () => {
+    callRuntimeRpc.mockRejectedValue(new Error('net::ERR_FAILED'))
+    const { applyRemoteTabInfo, runRemoteNavigation } = mountNavigation()
+    applyRemoteTabInfo(tabInfo(INBOX, 'Inbox'))
+    useAppStore.getState().removeBrowserHistoryEntry(INBOX)
+    await runRemoteNavigation('browser.goto', INBOX)
+    expect(useAppStore.getState().browserUrlHistory).toEqual([])
   })
 })

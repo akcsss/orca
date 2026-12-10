@@ -2,6 +2,7 @@ import { runRemoteBrowserNavigationCommand } from './remote-browser-page-navigat
 import { clearRemoteBrowserPendingInitialOpen } from './remote-browser-initial-open'
 import { callRuntimeRpc } from '@/runtime/rpc/calls/runtime-rpc-call'
 import { isRemoteBrowserPageMissingError } from './remote-browser-stream-errors'
+import { readRemoteBrowserPage } from './remote-browser-page-observation'
 import { useCallback, useRef } from 'react'
 import { useAppStore } from '@/store'
 import { redactKagiSessionToken } from '../../../../../shared/browser/navigation/browser-url'
@@ -72,43 +73,42 @@ export function useRemoteBrowserPageNavigation({
   const lastFiledHistoryRef = useRef<{ url: string; title: string } | null>(null)
   const navigationSequence = useRef(0)
 
-  const readRemotePage = useCallback(
-    (): BrowserPageState | undefined =>
-      useAppStore
-        .getState()
-        .browserPagesByWorkspace[browserTab.workspaceId]?.find(
-          (entry) => entry.id === browserTab.id
-        ),
-    [browserTab.id, browserTab.workspaceId]
-  )
-
-  // File remote navigations in client suggestion history only on a visit or a URL/title change; post-input tab reads must not rewrite the store.
   const fileRemoteHistory = useCallback(
-    (safeUrl: string, title: string, page: BrowserPageState | undefined, visit: boolean): void => {
-      const filed = lastFiledHistoryRef.current
-      const url = normalizeBrowserHistoryUrl(safeUrl)
-      const bump = visit || filed?.url !== url
-      if (!bump && filed?.title === title) {
-        return
-      }
-      lastFiledHistoryRef.current = { url, title }
+    (
+      safeUrl: string,
+      title: string,
+      page: BrowserPageState | undefined,
+      options: { bump: boolean }
+    ): void => {
+      lastFiledHistoryRef.current = { url: normalizeBrowserHistoryUrl(safeUrl), title }
       addBrowserHistoryEntry(
         safeUrl,
         title,
         // The host's icon belongs to this document only once the page already shows its URL.
         page?.url === safeUrl ? page.faviconUrl : undefined,
-        { bump }
+        options
       )
     },
     [addBrowserHistoryEntry]
   )
 
-  const recordRemoteVisit = useCallback(
+  const readFiledRemoteHistoryUrl = useCallback(
+    (): string | undefined => lastFiledHistoryRef.current?.url,
+    []
+  )
+
+  // A goto or reload of the URL already filed changes neither URL nor title, so the command counts it here.
+  const countRemoteRevisit = useCallback(
     (tab: Pick<BrowserTabInfo, 'url' | 'title'>): void => {
       const safeUrl = redactKagiSessionToken(tab.url || 'about:blank')
-      fileRemoteHistory(safeUrl, getBrowserDisplayTitle(tab.title, safeUrl), readRemotePage(), true)
+      fileRemoteHistory(
+        safeUrl,
+        getBrowserDisplayTitle(tab.title, safeUrl),
+        readRemoteBrowserPage(useAppStore.getState(), browserTab.workspaceId, browserTab.id),
+        { bump: true }
+      )
     },
-    [fileRemoteHistory, readRemotePage]
+    [browserTab.id, browserTab.workspaceId, fileRemoteHistory]
   )
 
   const applyRemoteTabMetadata = useCallback(
@@ -117,7 +117,11 @@ export function useRemoteBrowserPageNavigation({
     ): void => {
       const safeUrl = redactKagiSessionToken(tab.url || 'about:blank')
       const title = getBrowserDisplayTitle(tab.title, safeUrl)
-      const page = readRemotePage()
+      const page = readRemoteBrowserPage(
+        useAppStore.getState(),
+        browserTab.workspaceId,
+        browserTab.id
+      )
       if (page?.url !== safeUrl) {
         onSetUrl(browserTab.id, safeUrl, { preserveLoadError: true })
       }
@@ -130,15 +134,21 @@ export function useRemoteBrowserPageNavigation({
           : {}),
         ...(tab.loadError !== undefined ? { loadError: tab.loadError } : {})
       })
-      fileRemoteHistory(safeUrl, title, page, false)
+      // File remote navigations in client suggestion history only when URL/title changes; post-input tab reads must not rewrite the store.
+      const filed = lastFiledHistoryRef.current
+      const url = normalizeBrowserHistoryUrl(safeUrl)
+      const urlChanged = filed?.url !== url
+      if (urlChanged || filed.title !== title) {
+        fileRemoteHistory(safeUrl, title, page, { bump: urlChanged })
+      }
       setAddressBarValueFromPage(toDisplayUrl(safeUrl))
     },
     [
       browserTab.id,
+      browserTab.workspaceId,
       fileRemoteHistory,
       onSetUrl,
       onUpdatePageState,
-      readRemotePage,
       setAddressBarValueFromPage
     ]
   )
@@ -240,7 +250,8 @@ export function useRemoteBrowserPageNavigation({
           setPaneBusy,
           navigationSequence,
           applyRemoteTabMetadata,
-          recordRemoteVisit
+          readFiledRemoteHistoryUrl,
+          countRemoteRevisit
         },
         method,
         url,
@@ -253,9 +264,10 @@ export function useRemoteBrowserPageNavigation({
       createRemoteOperationToken,
       lifecycle,
       closeMissingRemotePage,
+      countRemoteRevisit,
       isCurrentRemoteOperationToken,
       onUpdatePageState,
-      recordRemoteVisit,
+      readFiledRemoteHistoryUrl,
       runtimeTarget,
       runtimeWorktree,
       setPaneBusy,
