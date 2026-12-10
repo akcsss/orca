@@ -7,6 +7,13 @@ import { useRemoteBrowserPageNavigation } from './use-remote-browser-page-naviga
 import type { BrowserTabInfo } from '../../../../../shared/browser/runtime/runtime-browser-contracts'
 import type { BrowserPage } from '../../../../../shared/browser/workspaces/browser-workspace-types'
 
+vi.mock('@/runtime/rpc/calls/runtime-rpc-call', () => ({
+  callRuntimeRpc: async (_target: unknown, _method: string, params: { url?: string }) => ({
+    url: params.url,
+    title: 'Inbox'
+  })
+}))
+
 const INITIAL_HISTORY = useAppStore.getState().browserUrlHistory
 
 beforeEach(() => {
@@ -31,17 +38,21 @@ function mountNavigation() {
     loadError: null,
     createdAt: 1
   }
+  const harness = createHarness()
+  harness.identity.tabId = browserTab.id
+  harness.seedStoredHandle({ environmentId: 'env-1', remotePageId: 'host-page-1' })
+  const { tokens } = harness.lifecycle
   return renderHook(() =>
     useRemoteBrowserPageNavigation({
       browserTab,
       stagedPage: false,
       addressBarValue: '',
       setAddressBarValueFromPage: vi.fn(),
-      lifecycle: createHarness().lifecycle,
+      lifecycle: harness.lifecycle,
       runtimeWorktree: 'wt-1',
-      runtimeTarget: () => null,
-      createRemoteOperationToken: () => null,
-      isCurrentRemoteOperationToken: () => false,
+      runtimeTarget: () => ({ kind: 'environment', environmentId: 'env-1' }),
+      createRemoteOperationToken: () => tokens.createOperationToken(),
+      isCurrentRemoteOperationToken: (token) => tokens.isCurrent(token),
       closeMissingRemotePage: vi.fn(),
       onSetUrl: vi.fn(),
       onUpdatePageState: vi.fn(),
@@ -90,5 +101,15 @@ describe('remote page history visits', () => {
     applyRemoteTabInfo(tabInfo(INBOX, 'Inbox'))
     applyRemoteTabInfo(tabInfo(INBOX, 'Inbox (3)'))
     expect(useAppStore.getState().browserUrlHistory[0]?.title).toBe('Inbox (3)')
+  })
+
+  it('brings a removed row back when the same URL is submitted again', async () => {
+    const { applyRemoteTabInfo, runRemoteNavigation } = mountNavigation()
+    applyRemoteTabInfo(tabInfo(INBOX, 'Inbox'))
+    useAppStore.getState().removeBrowserHistoryEntry(INBOX)
+    applyRemoteTabInfo(tabInfo(INBOX, 'Inbox (3)'))
+    expect(visits(INBOX)).toBeUndefined()
+    await runRemoteNavigation('browser.goto', INBOX)
+    expect(visits(INBOX)).toBe(1)
   })
 })

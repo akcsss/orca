@@ -30,6 +30,7 @@ type RemoteBrowserNavigationCommandOptions = Pick<
 > & {
   navigationSequence: { current: number }
   applyRemoteTabMetadata: (tab: Pick<BrowserTabInfo, 'url' | 'title'>) => void
+  recordRemoteVisit: (tab: Pick<BrowserTabInfo, 'url' | 'title'>) => void
 }
 
 export async function runRemoteBrowserNavigationCommand(
@@ -46,7 +47,8 @@ export async function runRemoteBrowserNavigationCommand(
     setPaneNotice,
     setPaneBusy,
     navigationSequence,
-    applyRemoteTabMetadata
+    applyRemoteTabMetadata,
+    recordRemoteVisit
   }: RemoteBrowserNavigationCommandOptions,
   method: 'browser.goto' | 'browser.back' | 'browser.forward' | 'browser.reload',
   url?: string,
@@ -137,6 +139,14 @@ export async function runRemoteBrowserNavigationCommand(
     }
     if (!ownsAction()) {
       return
+    }
+    // Like a local did-navigate, a completed goto or reload is a visit even to the URL already shown.
+    if (
+      result &&
+      (method === 'browser.goto' || method === 'browser.reload') &&
+      !result.url.startsWith('chrome-error:')
+    ) {
+      recordRemoteVisit(result)
     }
     await lifecycle.session.refreshTabInfo(pageToken, {
       onApplied: (tab) => {

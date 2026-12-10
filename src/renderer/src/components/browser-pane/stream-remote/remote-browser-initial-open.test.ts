@@ -295,7 +295,8 @@ describe('remote browser pending initial open', () => {
         setPaneNotice: () => {},
         setPaneBusy: () => {},
         navigationSequence: { current: 0 },
-        applyRemoteTabMetadata: () => {}
+        applyRemoteTabMetadata: () => {},
+        recordRemoteVisit: () => {}
       },
       'browser.reload'
     )
