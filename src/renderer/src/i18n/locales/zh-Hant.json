@@ -20128,7 +20128,8 @@
         "availabilityTitle": "可用性：{{hosts}}",
         "statusProvisioning": "佈建中",
         "statusSuspended": "已暫停",
-        "statusWaking": "喚醒中"
+        "statusWaking": "喚醒中",
+        "statusAsleep": "休眠中"
       },
       "ShortcutKeyCombo": {
         "07eb4985a1": "連按兩下 {{value0}}"

@@ -19425,7 +19425,8 @@
         "availabilityTitle": "利用可否: {{hosts}}",
         "statusProvisioning": "プロビジョニング中",
         "statusSuspended": "一時停止中",
-        "statusWaking": "再開中"
+        "statusWaking": "再開中",
+        "statusAsleep": "スリープ中"
       },
       "ShortcutKeyCombo": {
         "07eb4985a1": "{{value0}} を 2 回押す"

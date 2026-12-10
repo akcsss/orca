@@ -19451,7 +19451,8 @@
         "availabilityTitle": "可用性：{{hosts}}",
         "statusProvisioning": "正在预配",
         "statusSuspended": "已挂起",
-        "statusWaking": "正在唤醒"
+        "statusWaking": "正在唤醒",
+        "statusAsleep": "休眠中"
       },
       "ShortcutKeyCombo": {
         "07eb4985a1": "双击 {{value0}}"
