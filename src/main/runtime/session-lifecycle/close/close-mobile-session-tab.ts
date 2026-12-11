@@ -15,6 +15,7 @@ import {
   type MobileSessionTabCloseOptions
 } from './mobile-session-tab-close-outcome'
 import { getRuntimeBrowserPageRegistry } from '../../browser/client-pages/runtime-browser-page-registry'
+import { tryCloseRuntimeBrowserEngineTab } from '../../browser/installation/runtime-browser-commands-factory'
 import type { RuntimeEdgeCommandSurface } from '../../construction/runtime-edge-command-controller'
 import { getRuntimeDesktopSurface } from '../../construction/runtime-desktop-surface'
 import { LOCAL_EXECUTION_HOST_ID } from '../../../../shared/execution-host/execution-host'
@@ -276,7 +277,7 @@ export abstract class OrcaRuntimeWithCloseMobileSessionTab extends OrcaRuntimeWi
       } else if (this.isOffscreenMobileSessionBrowserTab(snapshot, tab)) {
         await this.offscreenBrowserBackend!.closeTab(tab.browserPageId!).catch(() => {})
         this.retireRuntimeOwnedBrowserSessionTab(worktreeId, tab.browserPageId!)
-      } else {
+      } else if (!(await tryCloseRuntimeBrowserEngineTab(this, worktreeId, tab.browserPageId))) {
         if (!windowOwns(worktreeId) || !this.notifier?.closeSessionTab) {
           throw new Error('runtime_unavailable')
         }

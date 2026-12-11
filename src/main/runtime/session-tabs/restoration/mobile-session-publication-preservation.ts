@@ -1,21 +1,25 @@
 import { toWireTabList, windowOwns } from '../person/person-workspace-target'
-import type { OrcaRuntimeWithScheduleMobileSessionTabsChanged as ScheduleMobileSessionTabsChangedMethods } from '../publication/session-tabs-change-publication'
+import type { OrcaRuntimeWithScheduleMobileSessionTabsChanged as Publication } from '../publication/session-tabs-change-publication'
 import { OrcaRuntimeWithMergePreservedHeadlessMobileSessionTabs } from './mobile-session-preservation'
 import type {
   RuntimeMobileSessionBrowserTab,
   RuntimeMobileSessionSnapshotTab
 } from '../../../../shared/remote-runtime/session-graph/runtime-mobile-session-tab-contracts'
-import type {
-  RuntimeMobileSessionTabsRemovedResult,
-  RuntimeMobileSessionTabsSnapshot
-} from '../../../../shared/remote-runtime/session-graph/runtime-session-contracts'
+import type { RuntimeMobileSessionTabsSnapshot } from '../../../../shared/remote-runtime/session-graph/runtime-session-contracts'
 import { getMobileSessionSnapshotTabIdentityKeys } from '../../session-lifecycle/projection/mobile-session-tab-merge'
 import {
   emitAbsorbedAliasReplacements,
   emitMobileSessionTabSnapshotsForWorktrees
 } from './mobile-session-structured-alias-merge'
 import { getRuntimeBrowserPageRegistry } from '../../browser/client-pages/runtime-browser-page-registry'
-import { isHeadlessBuiltPublication } from '../publication/mobile-session-snapshot-equality'
+import {
+  hasEngineBrowserRowsToReconcile,
+  hasRuntimeBrowserEngineSessionTab
+} from '../../browser/installation/runtime-browser-commands-factory'
+import {
+  buildRemovedMobileSessionTabsResult,
+  isHeadlessBuiltPublication
+} from '../publication/mobile-session-snapshot-equality'
 import { sameRuntimeBrowserPlacement } from '../../../../shared/browser/client-hosting/runtime-browser-placement'
 import type {
   ClientHostedBrowserRow,
@@ -24,14 +28,11 @@ import type {
 
 export abstract class OrcaRuntimeWithStoredMobileSnapshotHasStalePreservedTab extends OrcaRuntimeWithMergePreservedHeadlessMobileSessionTabs {
   protected abstract getListedBrowserTabsByPageId(
-    ...args: Parameters<ScheduleMobileSessionTabsChangedMethods['getListedBrowserTabsByPageId']>
-  ): ReturnType<ScheduleMobileSessionTabsChangedMethods['getListedBrowserTabsByPageId']>
-
+    ...args: Parameters<Publication['getListedBrowserTabsByPageId']>
+  ): ReturnType<Publication['getListedBrowserTabsByPageId']>
   protected abstract notifyMobileSessionTabsChangedNow(
-    ...args: Parameters<
-      ScheduleMobileSessionTabsChangedMethods['notifyMobileSessionTabsChangedNow']
-    >
-  ): ReturnType<ScheduleMobileSessionTabsChangedMethods['notifyMobileSessionTabsChangedNow']>
+    ...args: Parameters<Publication['notifyMobileSessionTabsChangedNow']>
+  ): ReturnType<Publication['notifyMobileSessionTabsChangedNow']>
 
   // Accepted renderer resends must still prune preserved runtime tabs whose live/durable binding or browser page disappeared.
   protected storedMobileSnapshotHasStalePreservedTab(
@@ -92,9 +93,12 @@ export abstract class OrcaRuntimeWithStoredMobileSnapshotHasStalePreservedTab ex
       ) {
         return true
       }
-      // Offscreen browsers exist only server-side; preserve them across renderer graph merges.
+      // Offscreen or out-of-process engine browsers exist only server-side; preserve them across merges.
       if (!this.offscreenBrowserBackend) {
-        return false
+        return (
+          typeof tab.browserPageId === 'string' &&
+          hasRuntimeBrowserEngineSessionTab(snapshot.worktree, tab.browserPageId)
+        )
       }
       // Merges keep the renderer epoch, so runtime-owned pages are those outside the accepted identity set.
       return (
@@ -212,16 +216,7 @@ export abstract class OrcaRuntimeWithStoredMobileSnapshotHasStalePreservedTab ex
 
   protected notifyMobileSessionTabsRemoved(worktreeId: string): void {
     this.agentProjections.senders.retireScope(worktreeId)
-    const removed: RuntimeMobileSessionTabsRemovedResult = {
-      worktree: worktreeId,
-      publicationEpoch: `removed:${Date.now().toString(36)}`,
-      snapshotVersion: 0,
-      removed: true,
-      activeGroupId: null,
-      activeTabId: null,
-      activeTabType: null,
-      tabs: []
-    }
+    const removed = buildRemovedMobileSessionTabsResult(worktreeId)
     const changeSequence = ++this.mobileSessionTabsChangeSequence
     // A teammate's own workspace goes out as their Home, to their devices alone.
     const wire = toWireTabList(removed)
@@ -311,19 +306,23 @@ export abstract class OrcaRuntimeWithStoredMobileSnapshotHasStalePreservedTab ex
     // Derive host rows from the page registry's single announcement for every mutation, including quit/recovery.
     this.clientHostedBrowserRows.publish(worktreeId)
     this.persistClientHostedBrowserPagesForWorktree(worktreeId)
-    const hasClientBrowserPages = getRuntimeBrowserPageRegistry(this).pagesOf(worktreeId).length > 0
-    if (this.offscreenBrowserBackend || hasClientBrowserPages) {
+    const hasClientPages = getRuntimeBrowserPageRegistry(this).pagesOf(worktreeId).length > 0
+    const hasEngineTabs =
+      !this.offscreenBrowserBackend &&
+      hasEngineBrowserRowsToReconcile(
+        worktreeId,
+        this.mobileSessionTabsByWorktree.get(worktreeId)?.tabs
+      )
+    if (this.offscreenBrowserBackend || hasClientPages || hasEngineTabs) {
       const reconciled = this.hydrateHeadlessMobileSessionTabsFromWorkspaceSession(
         worktreeId,
-        hasClientBrowserPages
+        hasClientPages && !hasEngineTabs
           ? { allowAttachedWindow: true, onlyRuntimeOwnedTerminals: true }
           : undefined
       )
       // Reconcile only snapshots hydrate did not already update in place.
-      const existing = reconciled.has(worktreeId)
-        ? undefined
-        : this.mobileSessionTabsByWorktree.get(worktreeId)
-      if (existing) {
+      const existing = this.mobileSessionTabsByWorktree.get(worktreeId)
+      if (!reconciled.has(worktreeId) && existing) {
         this.reconcileHeadlessMobileSessionBrowserTabs(worktreeId, existing)
       }
     }

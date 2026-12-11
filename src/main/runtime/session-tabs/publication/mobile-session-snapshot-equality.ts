@@ -1,4 +1,7 @@
-import type { RuntimeMobileSessionTabsSnapshot } from '../../../../shared/remote-runtime/session-graph/runtime-session-contracts'
+import type {
+  RuntimeMobileSessionTabsRemovedResult,
+  RuntimeMobileSessionTabsSnapshot
+} from '../../../../shared/remote-runtime/session-graph/runtime-session-contracts'
 
 // Compare rebuilt snapshots by value, excluding newly minted publicationEpoch/snapshotVersion.
 export function headlessMobileSnapshotContentUnchanged(
@@ -67,6 +70,21 @@ export function mobileSnapshotValueEqual(a: unknown, b: unknown): boolean {
 export function isHeadlessBuiltPublication(publicationEpoch: string): boolean {
   const base = publicationEpoch.split(':headless-merge:')[0] ?? publicationEpoch
   return base.startsWith('headless:') || base.startsWith('headless-hydrated:')
+}
+
+export function buildRemovedMobileSessionTabsResult(
+  worktreeId: string
+): RuntimeMobileSessionTabsRemovedResult {
+  return {
+    worktree: worktreeId,
+    publicationEpoch: `removed:${Date.now().toString(36)}`,
+    snapshotVersion: 0,
+    removed: true,
+    activeGroupId: null,
+    activeTabId: null,
+    activeTabType: null,
+    tabs: []
+  }
 }
 
 /** Compare occupant/publication/retirement identity, retaining absent proofs; fresh host-built stamps count as one. */
