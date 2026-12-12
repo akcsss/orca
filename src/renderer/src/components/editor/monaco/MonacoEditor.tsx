@@ -367,6 +367,7 @@ export default function MonacoEditor({
           unicodeHighlight: buildEditorUnicodeHighlightOptions(language),
           tabSize: 2,
           readOnly,
+          linkedEditing: !readOnly,
           scrollbar: autoHeight
             ? {
                 vertical: autoHeightUsesInternalScroll ? 'auto' : 'hidden',
