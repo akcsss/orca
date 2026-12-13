@@ -1,4 +1,5 @@
 import { ANTIGRAVITY_HOST_COPY } from './antigravity-host-copy'
+import { GOOGLE_HOST_COPY } from './google-host-copy'
 
 /**
  * English a host builds for another device to show (a phone or a paired desktop). Hosts never
@@ -12,7 +13,8 @@ export const HOST_COPY = {
   skillSourceClaudePlugin: 'Claude plugin {{plugin}}',
   skillSourceAntigravityPlugin: 'Antigravity plugin {{plugin}}',
   skillSourceClaudePlugins: 'Claude plugins',
-  ...ANTIGRAVITY_HOST_COPY
+  ...ANTIGRAVITY_HOST_COPY,
+  ...GOOGLE_HOST_COPY
 } as const
 
 export type HostCopyCode = keyof typeof HOST_COPY

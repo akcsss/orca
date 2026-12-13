@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import type { Translate } from '@/i18n/use-translate'
 import { HOST_COPY, skillSourceLabel } from '../../../../shared/host-copy/host-copy'
 import { ANTIGRAVITY_HOST_COPY } from '../../../../shared/host-copy/antigravity-host-copy'
+import { GOOGLE_HOST_COPY } from '../../../../shared/host-copy/google-host-copy'
 import { HostCopyError } from '../../../../shared/host-copy/host-copy-error'
 import { RuntimeRpcCallError } from '@/runtime/rpc/calls/runtime-rpc-result'
 import type { SkillDiscoverySource } from '../../../../shared/skills/discovery/skills'
@@ -52,7 +53,8 @@ describe('host copy readers', () => {
     expect(englishHostCopy('mobile/src/i18n/locales/en.json')).toEqual({
       transcriptUnavailable: HOST_COPY.transcriptUnavailable,
       mcpServerRemoved: HOST_COPY.mcpServerRemoved,
-      ...ANTIGRAVITY_HOST_COPY
+      ...ANTIGRAVITY_HOST_COPY,
+      ...GOOGLE_HOST_COPY
     })
   })
 
