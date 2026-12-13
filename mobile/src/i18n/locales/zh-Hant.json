@@ -5545,6 +5545,10 @@
       "connectionChanged": "Orca 伺服器連線已變更。請重試。",
       "targetCheckTimedOut": "確認執行中的 Orca 伺服器時逾時。",
       "desktopUpdateRequired": "請更新電腦版 Orca，才能編輯此項目或載入其存放庫選項。"
+    },
+    "createReviewFailure": {
+      "baseAndTitleRequired": "必須提供基底分支和標題。",
+      "withDetail": "建立 {{shortLabel}} 失敗：{{detail}}"
     }
   },
   "tasks": {
@@ -9850,6 +9854,8 @@
     "antigravityIdentifyUnreachable": "無法連線至 Google 以識別 Antigravity 帳戶；未儲存任何內容。",
     "antigravityKeychainUnanswered": "鑰匙圈沒有回應。請解鎖後再試一次。",
     "antigravityKeychainDenied": "Orca 被拒絕存取鑰匙圈中 agy 的登入資訊。系統詢問時請允許存取，以顯示或切換帳戶。",
-    "antigravityMultipleSignInRequests": "Antigravity 發出了多個 Google 登入要求。"
+    "antigravityMultipleSignInRequests": "Antigravity 發出了多個 Google 登入要求。",
+    "gitAmInProgress": "請先完成或中止進行中的 git am，再提交。",
+    "noMergeInProgress": "沒有進行中的合併。"
   }
 }
