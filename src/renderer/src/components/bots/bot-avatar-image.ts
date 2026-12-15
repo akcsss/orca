@@ -43,6 +43,9 @@ const uploads = new BoundedMap<string, UploadEntry>({
   maxBytes: MAX_UPLOAD_BYTES,
   sizeOf: uploadEntryBytes
 })
+// Active data URLs held by mounted views (by `${botRefKey}|${version}`), ref-counted so mounted views
+// share the same string synchronously without evicting each other when unmounted LRU is full.
+const mountedUploads = new Map<string, { src: string; count: number }>()
 // Outstanding reads stay outside the bounded cache so LRU eviction cannot let a stale older version win.
 const inFlight = new Map<string, Set<UploadEntry>>()
 // Latest requested version per active key; cleared when its last in-flight read settles.
@@ -50,6 +53,44 @@ const latestRequested = new Map<string, { version: string; seq: number }>()
 // Told a bot's key (botRefKey) when a picture lands in the cache, so a view showing that bot's initial
 // from its own failed or empty read takes the picture another view read.
 const loadListeners = new Set<(key: string) => void>()
+
+function mountedUploadKey(key: string, version: string): string {
+  return `${key}|${version}`
+}
+
+function retainMountedUpload(uploadKey: string, src: string): () => void {
+  const existing = mountedUploads.get(uploadKey)
+  if (existing) {
+    existing.count += 1
+    existing.src = src
+  } else {
+    mountedUploads.set(uploadKey, { src, count: 1 })
+  }
+  let released = false
+  return () => {
+    if (released) {
+      return
+    }
+    released = true
+    const current = mountedUploads.get(uploadKey)
+    if (!current) {
+      return
+    }
+    current.count -= 1
+    if (current.count <= 0) {
+      mountedUploads.delete(uploadKey)
+    }
+  }
+}
+
+function findLoadedUploadSrc(key: string, version: string): string | null {
+  const mounted = mountedUploads.get(mountedUploadKey(key, version))
+  if (mounted) {
+    return mounted.src
+  }
+  const cached = uploads.peek(key)
+  return cached?.version === version && cached.loaded && cached.src ? cached.src : null
+}
 
 /** Hears each bot picture that lands in the shared cache, by botRefKey. */
 export function subscribeToBotUploadLoads(listener: (key: string) => void): () => void {
@@ -67,15 +108,34 @@ function dropInFlight(key: string, entry: UploadEntry): void {
 
 function uploadRead(bot: BotRef, version: string, generation: number): Promise<UploadRead> {
   const key = botRefKey(bot)
+  const mounted = mountedUploads.get(mountedUploadKey(key, version))
+  if (mounted) {
+    return Promise.resolve({ src: mounted.src })
+  }
   const cached = uploads.get(key)
   if (cached?.version === version && (cached.loaded || cached.generation === generation)) {
     return cached.read
   }
   const active = inFlight.get(key)
-  if (active && latestRequested.get(key)?.version === version) {
+  const latest = latestRequested.get(key)
+  if (active && latest?.version === version) {
+    // Only join the newest matching in-flight request so an older same-version read before an intervening version cannot be reused.
     for (const pending of active) {
-      if (!pending.superseded && pending.version === version && pending.generation === generation) {
+      if (
+        !pending.superseded &&
+        pending.version === version &&
+        pending.generation === generation &&
+        pending.seq === latest.seq
+      ) {
         return pending.read
+      }
+    }
+  }
+  // A different version read immediately supersedes all earlier in-flight reads of other versions.
+  if (active) {
+    for (const pending of active) {
+      if (pending.version !== version) {
+        pending.superseded = true
       }
     }
   }
@@ -94,7 +154,7 @@ function uploadRead(bot: BotRef, version: string, generation: number): Promise<U
   latestRequested.set(key, { version, seq: entry.seq })
   entry.read = readBotAvatarPng(bot).then(
     (png): UploadRead => {
-      const latest = latestRequested.get(key)
+      const latestAtSettle = latestRequested.get(key)
       dropInFlight(key, entry)
       // An empty answer ('' from a zero-length file) shows no picture, so it is read again like null.
       entry.src = png ? `data:image/png;base64,${png}` : null
@@ -103,12 +163,11 @@ function uploadRead(bot: BotRef, version: string, generation: number): Promise<U
         return { src: entry.src }
       }
       // If a newer different-version read was requested more recently, never cache this older version.
-      if (latest && latest.version !== version && latest.seq > entry.seq) {
+      if (latestAtSettle && latestAtSettle.version !== version && latestAtSettle.seq > entry.seq) {
         return { src: entry.src }
       }
-      const effectiveSeq = latest?.version === version ? Math.max(entry.seq, latest.seq) : entry.seq
       const current = uploads.peek(key)
-      if (current && current.version !== version && current.seq > effectiveSeq) {
+      if (current && current.version !== version && current.seq > entry.seq) {
         return { src: entry.src }
       }
       const remaining = inFlight.get(key)
@@ -121,7 +180,6 @@ function uploadRead(bot: BotRef, version: string, generation: number): Promise<U
         ) {
           return { src: entry.src }
         }
-        entry.seq = Math.max(effectiveSeq, current?.version === version ? current.seq : 0)
         // Mark older in-flight versions superseded once this version succeeds, even if later evicted from uploads.
         if (remaining) {
           for (const pending of remaining) {
@@ -136,11 +194,13 @@ function uploadRead(bot: BotRef, version: string, generation: number): Promise<U
           uploads.delete(key)
         }
       } else if (
-        !current ||
-        current.version !== version ||
-        (!current.loaded && entry.generation >= current.generation)
+        // Only the latest exact request may cache absence, so a stale null from an older read never suppresses retries.
+        latestAtSettle?.version === version &&
+        latestAtSettle.seq === entry.seq &&
+        (!current ||
+          current.version !== version ||
+          (!current.loaded && entry.generation >= current.generation))
       ) {
-        entry.seq = Math.max(effectiveSeq, current?.version === version ? current.seq : 0)
         uploads.set(key, entry)
       }
       return { src: entry.src }
@@ -160,14 +220,24 @@ function uploadRead(bot: BotRef, version: string, generation: number): Promise<U
 
 /** The picture already loaded for this version, if any: shown without a read, even while its host is away. */
 function loadedUploadRead(bot: BotRef, version: string): Promise<UploadRead> | null {
-  const cached = uploads.get(botRefKey(bot))
+  const key = botRefKey(bot)
+  const mounted = mountedUploads.get(mountedUploadKey(key, version))
+  if (mounted) {
+    return Promise.resolve({ src: mounted.src })
+  }
+  const cached = uploads.get(key)
   return cached?.version === version && cached.loaded ? cached.read : null
 }
 
 /** The shared cache's finished read of that version, if any: a data URL or null; undefined when none,
  *  or when it answered null before its host last came back (so it is read again). */
 export function peekBotUploadSrc(bot: BotRef, version: string): string | null | undefined {
-  const cached = uploads.peek(botRefKey(bot))
+  const key = botRefKey(bot)
+  const mounted = mountedUploads.get(mountedUploadKey(key, version))
+  if (mounted) {
+    return mounted.src
+  }
+  const cached = uploads.peek(key)
   if (cached?.version !== version) {
     return undefined
   }
@@ -211,17 +281,30 @@ export function useBotAvatarLook(
 function useUploadSrc(bot: AvatarBot): string | null {
   const parsed = parseBotAvatar(bot.avatar)
   const { hostId, id } = bot
+  const key = botRefKey({ hostId, id })
   // The picture shown is bound to this host, bot and version.
-  const uploadKey =
-    parsed?.kind === 'upload' ? `${botRefKey({ hostId, id })}|${parsed.version}` : null
   const version = parsed?.kind === 'upload' ? parsed.version : null
-  const [upload, setUpload] = useState<{ key: string; src: string | null } | null>(null)
+  const uploadKey = version ? mountedUploadKey(key, version) : null
+  const cachedSrc = version ? findLoadedUploadSrc(key, version) : null
+  const [upload, setUpload] = useState<{ key: string; src: string | null } | null>(() =>
+    uploadKey && cachedSrc ? { key: uploadKey, src: cachedSrc } : null
+  )
   const away = useBotHostAway(hostId)
   // A paired server's picture read while it was away (as at launch, from its kept list) failed;
   // its coming back reads it again, so the row never stays on the initial.
   const generation = useBotHostGeneration(hostId)
+  // Seed synchronously from mounted peers or LRU cache so fresh mounts never flash initials while another view holds the PNG.
+  const resolvedSrc = uploadKey
+    ? ((upload?.key === uploadKey ? upload.src : null) ?? cachedSrc)
+    : null
   // A version names the bytes: once this mounted row holds it, reconnecting never re-downloads even if evicted from cache.
-  const alreadyLoaded = Boolean(uploadKey && upload?.key === uploadKey && upload.src)
+  const alreadyLoaded = Boolean(uploadKey && resolvedSrc)
+  useEffect(() => {
+    if (!uploadKey || !resolvedSrc) {
+      return
+    }
+    return retainMountedUpload(uploadKey, resolvedSrc)
+  }, [uploadKey, resolvedSrc])
   useEffect(() => {
     if (!uploadKey || !version || alreadyLoaded) {
       return
@@ -247,7 +330,6 @@ function useUploadSrc(bot: AvatarBot): string | null {
       }
       return Boolean(loaded)
     }
-    const key = botRefKey(ref)
     const stopLoads = subscribeToBotUploadLoads((loadedKey) => {
       if (loadedKey === key) {
         showLoaded()
@@ -264,6 +346,6 @@ function useUploadSrc(bot: AvatarBot): string | null {
       live = false
       stopLoads()
     }
-  }, [hostId, id, uploadKey, version, away, generation, alreadyLoaded])
-  return uploadKey && upload?.key === uploadKey ? upload.src : null
+  }, [hostId, id, key, uploadKey, version, away, generation, alreadyLoaded])
+  return resolvedSrc
 }
