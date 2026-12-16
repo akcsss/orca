@@ -84,7 +84,7 @@ export function botUploadRead(
   if (pending?.generation === generation) {
     return pending.read
   }
-  const read: Promise<UploadRead> = readBotAvatarPng(bot)
+  const read: Promise<UploadRead> = readBotAvatarPng(bot, version)
     .then(
       (png): UploadRead => {
         const src = png ? `data:image/png;base64,${png}` : null
