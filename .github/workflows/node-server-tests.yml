@@ -37,7 +37,6 @@ jobs:
         uses: actions/checkout@v6
         with:
           persist-credentials: false
-          ref: 82c8039ef40d7a03e4a5be1b5eba2a689821a5c6
       - uses: ./.github/actions/install-node-dependencies
         with:
           native-runtime: node
@@ -74,14 +73,15 @@ jobs:
           test -s ci-shards/unit-module-cache-identity.json
 
           node config/scripts/ci/unit-cache/ci-unit-module-cache.mjs prepare'
-      - name: Collect the common imports without running the suites
+      - name: Build a transform archive from two suites
         shell: bash
         run:
-          "set -euo pipefail\nnode config/scripts/test-runtime/execution-policy/run-vitest.mjs list --config config/vitest.config.ts \\\n  src/main/runtime/workspaces/folder-session-identity-selector.test.ts\
-          \ \\\n  src/renderer/src/store/workspace-layout/frames/workspace-layout-frame-store-patch.test.ts \\\n  --maxWorkers=2 > \"$RUNNER_TEMP/collected\"\
-          \nwc -l \"$RUNNER_TEMP/collected\"\ndu -sk \"$ORCA_UNIT_MODULE_CACHE_PATH\"\ntime node config/scripts/ci/unit-cache/ci-unit-module-cache.mjs seal\n\
-          test -s \"$ORCA_UNIT_MODULE_CACHE_PATH/_orca_manifest.json\"\ntar -cf - -C \"$ORCA_UNIT_MODULE_CACHE_PATH\" . | zstd -T0 -q -o \"$RUNNER_TEMP/transforms.zst\"\
-          \nwc -c \"$RUNNER_TEMP/transforms.zst\"\nmv \"$ORCA_UNIT_MODULE_CACHE_PATH\" \"$RUNNER_TEMP/producer\""
+          "set -euo pipefail\nnode config/scripts/test-runtime/execution-policy/run-vitest.mjs run --config config/vitest.config.ts \\\n  src/main/runtime/workspaces/folder-session-identity-selector.test.ts\
+          \ \\\n  src/renderer/src/store/workspace-layout/frames/workspace-layout-frame-store-patch.test.ts \\\n  --maxWorkers=2\nmkdir \"$RUNNER_TEMP/manifests\"\
+          \nmv \"$ORCA_UNIT_MODULE_CACHE_PATH\"/_manifest-*.json \"$RUNNER_TEMP/manifests\"\ncat \"$ORCA_UNIT_MODULE_CACHE_PATH/_metadata.json\"\ndu -sk \"\
+          $ORCA_UNIT_MODULE_CACHE_PATH\"\ntime node config/scripts/ci/unit-cache/ci-unit-module-cache.mjs seal\ntest -s \"$ORCA_UNIT_MODULE_CACHE_PATH/_orca_manifest.json\"\
+          \ntar -cf - -C \"$ORCA_UNIT_MODULE_CACHE_PATH\" . | zstd -T0 -q -o \"$RUNNER_TEMP/transforms.zst\"\nwc -c \"$RUNNER_TEMP/transforms.zst\"\nmv \"$ORCA_UNIT_MODULE_CACHE_PATH\"\
+          \ \"$RUNNER_TEMP/producer\""
       - name: Timed pass 1
         shell: bash
         run:

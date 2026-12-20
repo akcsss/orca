@@ -21,7 +21,7 @@ import { sealModuleCache, validateModuleCache } from './ci-unit-module-cache-con
 const ROOT = resolve(import.meta.dirname, '../../../..')
 const IDENTITY_REPORT = 'ci-shards/unit-module-cache-identity.json'
 const CACHE_REPORT = 'ci-shards/unit-module-cache.json'
-const CACHE_FORMAT = '1.0.0-beta.8'
+const CACHE_FORMAT = '1.0.0-beta.10'
 
 function digestInputs(root, files) {
   const hash = createHash('sha256')
