@@ -97,9 +97,16 @@ jobs:
           done\n\npython - <<'END'\nfrom pathlib import Path\nimport os,struct,hashlib\nbase=Path(os.environ['RUNNER_TEMP'])/'saved'\ndef sections(data):\n\
           \    pe=struct.unpack_from('<I',data,60)[0]\n    assert data[pe:pe+4]==b'PE\\0\\0'\n    n=struct.unpack_from('<H',data,pe+6)[0]\n   \
           \ start=pe+24+struct.unpack_from('<H',data,pe+20)[0]\n    out={'headers':data[:start+n*40]}\n    for i in range(n):\n        label,size,pos=struct.unpack_from('<8s8xII',data,start+i*40)\n\
-          \        out[label.rstrip(b'\\0').decode()]=data[pos:pos+size]\n    return out\nfiles=sorted(base.rglob('*.exe'))\nassert len(files)==5\n\
-          for f in files:\n    crate,*path=f.relative_to(base).parts\n    new=Path('native',crate,'.build',*path)\n    a=sections(f.read_bytes())\n\
-          \    b=sections(new.read_bytes())\n    print(f.name,'bytes',f.stat().st_size,new.stat().st_size,'code matches',a.get('.text')==b.get('.text'),'resource\
-          \ match',a.get('.rsrc')==b.get('.rsrc'))\n    for k in sorted(set(a)|set(b)):\n        x,y=a.get(k,b''),b.get(k,b'')\n        if x!=y:\n\
-          \            changes=[i for i,(u,v) in enumerate(zip(x,y)) if u!=v]\n            print('  ',k,'sizes',len(x),len(y),'different bytes',len(changes),'ranges',changes[:3],changes[-3:])\n\
-          END"
+          \        out[label.rstrip(b'\\0').decode()]=data[pos:pos+size]\n    return out\ndef linker_metadata(data):\n    pe=struct.unpack_from('<I',data,60)[0]\n\
+          \    entries=struct.unpack_from('<H',data,pe+6)[0]\n    start=pe+24+struct.unpack_from('<H',data,pe+20)[0]\n    stamp=set(range(pe+8,pe+12))\n\
+          \    assert struct.unpack_from('<H',data,pe+24)[0]==0x20b\n    debug_rva,debug_bytes=struct.unpack_from('<II',data,pe+24+112+6*8)\n \
+          \   for i in range(entries):\n        rva,size,offset=struct.unpack_from('<III',data,start+i*40+12)\n        if rva<=debug_rva<rva+size:\n\
+          \            debug=offset+(debug_rva-rva)\n            break\n    for j in range(debug,debug+debug_bytes,28):\n        stamp.update(range(j+4,j+8))\n\
+          \        kind,_,_,pos=struct.unpack_from('<IIII',data,j+12)\n        if kind==2 and data[pos:pos+4]==b'RSDS':stamp.update(range(pos+4,pos+20))\n\
+          \    return stamp\nfiles=sorted(base.rglob('*.exe'))\nassert len(files)==5\nfor f in files:\n    crate,*path=f.relative_to(base).parts\n\
+          \    new=Path('native',crate,'.build',*path)\n    x,y=f.read_bytes(),new.read_bytes()\n    allowed=linker_metadata(x)&linker_metadata(y)\n\
+          \    delta={i for i,(u,v) in enumerate(zip(x,y)) if u!=v}\n    print(f.name,'all differences in timestamps or CodeView GUID:',len(x)==len(y)\
+          \ and delta<=allowed,'outside',len(delta-allowed))\n    a=sections(f.read_bytes())\n    b=sections(new.read_bytes())\n    print(f.name,'bytes',f.stat().st_size,new.stat().st_size,'code\
+          \ matches',a.get('.text')==b.get('.text'),'resource match',a.get('.rsrc')==b.get('.rsrc'))\n    for k in sorted(set(a)|set(b)):\n   \
+          \     x,y=a.get(k,b''),b.get(k,b'')\n        if x!=y:\n            changes=[i for i,(u,v) in enumerate(zip(x,y)) if u!=v]\n         \
+          \   print('  ',k,'sizes',len(x),len(y),'different bytes',len(changes),'ranges',changes[:3],changes[-3:])\nEND"
