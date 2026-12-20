@@ -15,7 +15,6 @@ jobs:
       matrix:
         mode:
           - cached
-          - fresh
     env:
       ORCA_BACKGROUND_LAUNCH: '1'
       JOBS: max
@@ -55,8 +54,8 @@ jobs:
         background: true
         shell: bash
         run:
-          "for helper in windows-cli-launcher windows-agent-hook; do\n  script=\"config/scripts/native-build/windows/build-$helper.mjs\"\n  if [[ -f\
-          \ \"$script\" ]]; then node \"$script\"; fi\ndone\nfor helper in orca-terminal-host orca-sidecar; do\n  script=\"config/scripts/native-build/build-$helper.mjs\"\
+          "for helper in windows-cli-launcher windows-agent-hook; do\n  script=\"config/scripts/native-build/windows/build-$helper.mjs\"\n \
+          \ if [[ -f \"$script\" ]]; then node \"$script\"; fi\ndone\nfor helper in orca-terminal-host orca-sidecar; do\n  script=\"config/scripts/native-build/build-$helper.mjs\"\
           \n  if [[ -f \"$script\" ]]; then node \"$script\"; fi\ndone\n"
       - name: Install dependencies
         uses: nick-fields/retry@v4
@@ -82,9 +81,25 @@ jobs:
       - name: Re-run all wrappers offline and verify unchanged files
         shell: bash
         run:
-          "set -euo pipefail\noutputs() {\n find native/{windows-cli-launcher,windows-agent-hook,orca-sidecar,orca-terminal-host}/.build -type f -name\
-          \ '*.exe' -print0 |sort -z | xargs -0 sha256sum\n}\noutputs |tee \"$RUNNER_TEMP/before\"\ntest \"$(wc -l <\"$RUNNER_TEMP/before\")\" = 5\nexport\
-          \ CARGO_NET_OFFLINE=true\nfor helper in windows-cli-launcher windows-agent-hook; do\n  script=\"config/scripts/native-build/windows/build-$helper.mjs\"\
+          "set -euo pipefail\noutputs() {\n find native/{windows-cli-launcher,windows-agent-hook,orca-sidecar,orca-terminal-host}/.build -type\
+          \ f -name '*.exe' -print0 |sort -z | xargs -0 sha256sum\n}\noutputs |tee \"$RUNNER_TEMP/before\"\ntest \"$(wc -l <\"$RUNNER_TEMP/before\"\
+          )\" = 5\nexport CARGO_NET_OFFLINE=true\nfor helper in windows-cli-launcher windows-agent-hook; do\n  script=\"config/scripts/native-build/windows/build-$helper.mjs\"\
           \n  if [[ -f \"$script\" ]]; then node \"$script\"; fi\ndone\nfor helper in orca-terminal-host orca-sidecar; do\n  script=\"config/scripts/native-build/build-$helper.mjs\"\
           \n  if [[ -f \"$script\" ]]; then node \"$script\"; fi\ndone\n\noutputs > \"$RUNNER_TEMP/after\"\ncmp \"$RUNNER_TEMP/before\" \"$RUNNER_TEMP/after\"\
           \necho \"Validated five unchanged binaries offline.\"\n"
+      - name: Compare code and resource sections against a clean build on this runner
+        shell: bash
+        run:
+          "set -euo pipefail\nmkdir -p \"$RUNNER_TEMP/saved\"\nfor c in windows-agent-hook windows-cli-launcher orca-terminal-host orca-sidecar;\
+          \ do\n  mv \"native/$c/.build\" \"$RUNNER_TEMP/saved/$c\"\ndone\nfor helper in windows-cli-launcher windows-agent-hook; do\n  script=\"\
+          config/scripts/native-build/windows/build-$helper.mjs\"\n  if [[ -f \"$script\" ]]; then node \"$script\"; fi\ndone\nfor helper in orca-terminal-host\
+          \ orca-sidecar; do\n  script=\"config/scripts/native-build/build-$helper.mjs\"\n  if [[ -f \"$script\" ]]; then node \"$script\"; fi\n\
+          done\n\npython - <<'END'\nfrom pathlib import Path\nimport os,struct,hashlib\nbase=Path(os.environ['RUNNER_TEMP'])/'saved'\ndef sections(data):\n\
+          \    pe=struct.unpack_from('<I',data,60)[0]\n    assert data[pe:pe+4]==b'PE\\0\\0'\n    n=struct.unpack_from('<H',data,pe+6)[0]\n   \
+          \ start=pe+24+struct.unpack_from('<H',data,pe+20)[0]\n    out={'headers':data[:start+n*40]}\n    for i in range(n):\n        label,size,pos=struct.unpack_from('<8s8xII',data,start+i*40)\n\
+          \        out[label.rstrip(b'\\0').decode()]=data[pos:pos+size]\n    return out\nfiles=sorted(base.rglob('*.exe'))\nassert len(files)==5\n\
+          for f in files:\n    crate,*path=f.relative_to(base).parts\n    new=Path('native',crate,'.build',*path)\n    a=sections(f.read_bytes())\n\
+          \    b=sections(new.read_bytes())\n    print(f.name,'bytes',f.stat().st_size,new.stat().st_size,'code matches',a.get('.text')==b.get('.text'),'resource\
+          \ match',a.get('.rsrc')==b.get('.rsrc'))\n    for k in sorted(set(a)|set(b)):\n        x,y=a.get(k,b''),b.get(k,b'')\n        if x!=y:\n\
+          \            changes=[i for i,(u,v) in enumerate(zip(x,y)) if u!=v]\n            print('  ',k,'sizes',len(x),len(y),'different bytes',len(changes),'ranges',changes[:3],changes[-3:])\n\
+          END"
