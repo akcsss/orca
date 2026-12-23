@@ -9,8 +9,6 @@ jobs:
         include:
           - {os: macos-15, device: iPhone, id: iphone-15}
           - {os: macos-26, device: iPhone, id: iphone-26}
-          - {os: macos-26, device: iPad, id: ipad-26}
-          - {os: macos-15, device: iPhone, id: iphone-ios16, runtime: '16.4'}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
@@ -40,21 +38,3 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with: {name: 'dz-${{ matrix.id }}', path: /tmp/dz-out}
-  module:
-    runs-on: macos-26
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v6
-        with: {repository: stablyai/orca, ref: '2bfdbdbe3f9c60567a27d101b18d469f0f95fbe4', sparse-checkout: "config\nmobile\nsrc/packages\nsrc/shared"}
-      - uses: actions/setup-node@v6
-        with: {node-version: 24, package-manager-cache: false}
-      - uses: pnpm/setup@v2
-        with: {install: false}
-      - {working-directory: mobile, run: pnpm install --frozen-lockfile | tail -3}
-      - {working-directory: mobile, run: npx expo prebuild --platform ios --no-install | tail -3}
-      - {working-directory: mobile/ios, run: pod install | tail -5}
-      - working-directory: mobile/ios
-        run: |
-          set -o pipefail
-          xcodebuild -version; xcodebuild build -project Pods/Pods.xcodeproj -scheme OrcaMobileWebShell -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO -derivedDataPath dd > /tmp/b.log 2>&1; R=$?
-          grep -E "InteractiveKeyboardDismiss|error:|BUILD" /tmp/b.log | sort -u | tail -40; exit $R

@@ -1,17 +1,23 @@
 import QuartzCore
 import UIKit
 import WebKit
+import UIKit.UIGestureRecognizerSubclass
 /// Subclass UIScrollView instead of assigning panGestureRecognizer.delegate (which crashes UIKit).
 private final class InteractiveKeyboardDismissScrollView: UIScrollView {
   var shouldBeginPan: ((UIPanGestureRecognizer) -> Bool)?
   var shouldRecognizeSimultaneously: ((UIGestureRecognizer, UIGestureRecognizer) -> Bool)?
   override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
-    if g === panGestureRecognizer, let shouldBeginPan { return shouldBeginPan(panGestureRecognizer) }
+    if g === panGestureRecognizer, let shouldBeginPan { let v = shouldBeginPan(panGestureRecognizer); dz("shouldBegin -> \(v)"); return v }
     return super.gestureRecognizerShouldBegin(g)
   }
   @objc(gestureRecognizer:shouldRecognizeSimultaneouslyWithGestureRecognizer:)
   func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-    g === panGestureRecognizer && (shouldRecognizeSimultaneously?(g, other) ?? false)
+    let v = g === panGestureRecognizer && (shouldRecognizeSimultaneously?(g, other) ?? false)
+    dz("simul \(type(of: other)) in \(other.view.map { "\(type(of: $0))" } ?? "nil") -> \(v)")
+    return v
+  }
+  @objc(gestureRecognizer:shouldReceiveTouch:)
+  func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive t: UITouch) -> Bool { dz("shouldReceive enabled=\(g.isEnabled) view=\(g.view.map { "\(type(of: $0))" } ?? "nil")"); return true
   }
 }
 private final class DisplayLinkProxy: NSObject {
@@ -35,7 +41,7 @@ final class MobileWebShellInteractiveKeyboardDismiss: NSObject {
   override init() {
     super.init()
     displayLinkProxy.owner = self
-    helperScrollView.backgroundColor = .clear; helperScrollView.isUserInteractionEnabled = false
+    helperScrollView.backgroundColor = .clear; helperScrollView.isUserInteractionEnabled = dzVariant.contains("ui")
     helperScrollView.showsVerticalScrollIndicator = false; helperScrollView.showsHorizontalScrollIndicator = false
     helperScrollView.alwaysBounceVertical = true; helperScrollView.contentInsetAdjustmentBehavior = .never; helperScrollView.keyboardDismissMode = .interactive
     helperScrollView.shouldBeginPan = { [weak self] in self?.shouldBeginHelperPan($0) ?? false }
@@ -58,6 +64,7 @@ final class MobileWebShellInteractiveKeyboardDismiss: NSObject {
   func install(in hostView: UIView, backEdgePan: UIPanGestureRecognizer) {
     self.hostView = hostView; self.backEdgePan = backEdgePan
     hostView.insertSubview(helperScrollView, at: 0); hostView.addGestureRecognizer(helperScrollView.panGestureRecognizer)
+    if dzVariant.contains("probe") { let p = DZPan(); p.cancelsTouchesInView = false; p.delegate = DZSimul.shared; hostView.addGestureRecognizer(p) }
     hostLayoutDidChange(bounds: hostView.bounds)
   }
   func attach(webView: WKWebView) {
@@ -77,6 +84,7 @@ final class MobileWebShellInteractiveKeyboardDismiss: NSObject {
       guard let t = r["composerTop"], let h = r["composerHeight"], t.isFinite, h.isFinite, t > 0, h > 0, t <= Self.maxZonePx, h <= Self.maxZonePx else { return nil }
       return ChatDismissZone(composerTop: CGFloat(t), composerHeight: CGFloat(h))
     }
+    dz("zone \(String(describing: next)) pan enabled=\(helperScrollView.panGestureRecognizer.isEnabled) view=\(helperScrollView.panGestureRecognizer.view.map { "\(type(of: $0))" } ?? "nil") size=\(helperScrollView.contentSize) off=\(helperScrollView.contentOffset)")
     guard dismissZone != next else { return }
     dismissZone = next; setKeyboardDismissPadding(next?.composerHeight ?? 0)
   }
@@ -99,6 +107,7 @@ final class MobileWebShellInteractiveKeyboardDismiss: NSObject {
   }
   private func shouldBeginHelperPan(_ pan: UIPanGestureRecognizer) -> Bool {
     guard let hostView, let z = dismissZone, z.composerTop > 0, z.composerHeight > 0, currentKeyboardOverlap() > 0, pan.numberOfTouches == 1 else { return false }
+    dz("begin? loc=\(pan.location(in: hostView)) tr=\(pan.translation(in: hostView)) vel=\(pan.velocity(in: hostView)) top=\(z.composerTop)")
     let loc = pan.location(in: hostView), tr = pan.translation(in: hostView), vel = pan.velocity(in: hostView)
     let start = CGPoint(x: loc.x - tr.x, y: loc.y - tr.y)
     return start.x > Self.backEdgeExclusionPx && vel.y > abs(vel.x) && start.y >= 0 && start.y < z.composerTop
@@ -116,6 +125,7 @@ final class MobileWebShellInteractiveKeyboardDismiss: NSObject {
     return (isKeyboardVisible == false || overlap <= webView.safeAreaInsets.bottom + 1) ? 0 : overlap
   }
   @objc private func handleHelperPan(_ pan: UIPanGestureRecognizer) {
+    if pan.state != .changed { dz("helperPan state \(pan.state.rawValue)") }
     if pan.state == .began || (pan.state == .changed && !isInteractivePanActive) { beginInteractiveDrag() }
     else if pan.state == .ended || pan.state == .cancelled || pan.state == .failed { endInteractiveDrag() }
   }
@@ -193,4 +203,16 @@ final class MobileWebShellInteractiveKeyboardDismiss: NSObject {
   private func eval(_ script: String) { webView?.evaluateJavaScript(script, completionHandler: nil) }
   private static func roundHalf(_ value: CGFloat) -> Double { (max(0, Double(value)) * 2.0).rounded() / 2.0 }
   private static func formatPx(_ value: Double) -> String { value == value.rounded() ? String(Int(value)) : String(format: "%.1f", value) }
+}
+
+var dzLog: [String] = []
+func dz(_ m: String) { if dzLog.count < 400 { dzLog.append("\(Int(CACurrentMediaTime()*1000)) \(m)") } }
+let dzVariant = ProcessInfo.processInfo.environment["VARIANT"] ?? "base"
+final class DZPan: UIPanGestureRecognizer {
+  override func touchesBegan(_ t: Set<UITouch>, with e: UIEvent) { dz("probe touchesBegan"); super.touchesBegan(t, with: e) }
+}
+final class DZSimul: NSObject, UIGestureRecognizerDelegate {
+  static let shared = DZSimul()
+  func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool { dz("probe shouldBegin"); return true }
+  func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith o: UIGestureRecognizer) -> Bool { true }
 }
