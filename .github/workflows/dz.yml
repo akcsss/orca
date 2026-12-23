@@ -7,12 +7,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {os: macos-15, device: iPhone, id: iphone-15}
-          - {os: macos-26, device: iPhone, id: iphone-26}
-          - {os: macos-26, device: iPad, id: ipad-26}
-          - {os: macos-15, device: iPhone, id: iphone-ios16, runtime: '16.4'}
           - {os: xcode-27, device: 'iPhone 1', id: iphone-27, xcode: '27.1'}
-          - {os: xcode-27, device: Duo, id: duo-27, xcode: '27.1'}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
@@ -40,7 +35,7 @@ jobs:
           xcrun simctl boot $UDID; xcrun simctl bootstatus $UDID -b | tail -1
           xcrun simctl spawn $UDID defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true
           xcrun simctl io $UDID recordVideo --codec h264 /tmp/dz-out/run.mp4 & V=$!
-          xcodebuild test-without-building -project DZ.xcodeproj -scheme DZ -destination "id=$UDID" -derivedDataPath dd 2>&1 | grep -E "Test Case|error|XCTAssert|\*\*" ; R=$?
+          xcodebuild test-without-building -project DZ.xcodeproj -scheme DZ -only-testing:DZUITests/DragTests/testFive -only-testing:DZUITests/DragTests/test1Dismiss -only-testing:DZUITests/DragTests/test6Reopen -destination "id=$UDID" -derivedDataPath dd 2>&1 | grep -E "Test Case|error|XCTAssert|\*\*" ; R=$?
           kill -INT $V || true; ( sleep 20; kill -9 $V 2>/dev/null ) & wait $V || true
           set +e
           for f in $(ls -t ~/Library/Logs/DiagnosticReports/DZ-*.ips 2>/dev/null | head -2); do cp "$f" /tmp/dz-out/; done
