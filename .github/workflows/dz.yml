@@ -41,7 +41,9 @@ jobs:
           xcrun simctl spawn $UDID defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true
           xcrun simctl io $UDID recordVideo --codec h264 /tmp/dz-out/run.mp4 & V=$!
           xcodebuild test-without-building -project DZ.xcodeproj -scheme DZ -destination "id=$UDID" -derivedDataPath dd 2>&1 | grep -E "Test Case|error|XCTAssert|\*\*" ; R=$?
-          kill -INT $V; wait $V || true; exit $R
+          kill -INT $V; ( sleep 20; kill -9 $V 2>/dev/null ) & wait $V || true
+          for f in $(ls -t ~/Library/Logs/DiagnosticReports/DZ-*.ips 2>/dev/null | head -2); do cp "$f" /tmp/dz-out/; done
+          exit $R
       - uses: actions/upload-artifact@v7
         if: always()
         with: {name: 'dz-${{ matrix.id }}', path: /tmp/dz-out}

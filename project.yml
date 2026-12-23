@@ -6,7 +6,7 @@ targets:
     type: application
     platform: iOS
     sources: [app, {path: page, buildPhase: resources}]
-    settings: {PRODUCT_BUNDLE_IDENTIFIER: dev.dz.app, INFOPLIST_KEY_UILaunchScreen_Generation: YES}
+    settings: {PRODUCT_BUNDLE_IDENTIFIER: dev.dz.app, INFOPLIST_KEY_UILaunchScreen_Generation: YES, INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES}
   DZUITests:
     type: bundle.ui-testing
     platform: iOS

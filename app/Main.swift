@@ -1,9 +1,15 @@
 import UIKit
 import WebKit
 @main final class AppDelegate: UIResponder, UIApplicationDelegate {
+  func application(_ a: UIApplication, configurationForConnecting s: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+    let c = UISceneConfiguration(name: nil, sessionRole: s.role); c.delegateClass = SceneDelegate.self; return c
+  }
+}
+final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   var window: UIWindow?
-  func application(_ a: UIApplication, didFinishLaunchingWithOptions o: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-    window = UIWindow(frame: UIScreen.main.bounds); window?.rootViewController = VC(); window?.makeKeyAndVisible(); return true
+  func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
+    guard let ws = scene as? UIWindowScene else { return }
+    window = UIWindow(windowScene: ws); window?.rootViewController = VC(); window?.makeKeyAndVisible()
   }
 }
 final class Host: UIView {
@@ -44,17 +50,12 @@ final class VC: UIViewController, WKScriptMessageHandler {
       }
     }
     host.webView.loadFileURL(Bundle.main.url(forResource: "index", withExtension: "html")!, allowingReadAccessTo: Bundle.main.bundleURL)
-    let link = CADisplayLink(target: self, selector: #selector(tick)); link.add(to: .main, forMode: .common)
     Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in self?.dump() }
-  }
-  @objc func tick() {
-    let f = host.webView.keyboardLayoutGuide.layoutFrame, o = Double(max(0, host.webView.bounds.maxY - f.minY))
-    if native.last?[1] != o { native.append([CACurrentMediaTime() * 1000, o]) }
   }
   func dump() {
     let out = ProcessInfo.processInfo.environment["OUT"] ?? NSTemporaryDirectory() + "x.json"
     host.webView.evaluateJavaScript("__report()") { r, e in
-      let s = "{\"page\":\(r as? String ?? "null"),\"err\":\"\(e.map { "\($0)" }?.replacingOccurrences(of: "\"", with: "'").replacingOccurrences(of: "\n", with: " ") ?? "")\",\"native\":\(self.native),\"fr\":\(self.host.webView.isFirstResponder)}"
+      let s = "{\"page\":\(r as? String ?? "null"),\"err\":\"\(e.map { "\($0)" }?.replacingOccurrences(of: "\"", with: "'").replacingOccurrences(of: "\n", with: " ") ?? "")\",\"native\":[],\"guide\":\(Mirror(reflecting: self.host.dismiss).children.contains { $0.label == "guide" && !"\($0.value)".hasPrefix("nil") }),\"fr\":\(self.host.webView.isFirstResponder)}"
       try? s.write(toFile: out, atomically: true, encoding: .utf8)
     }
   }

@@ -14,6 +14,7 @@ final class DragTests: XCTestCase {
     Thread.sleep(forTimeInterval: 1.4)
     try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "/tmp/dz-out/\(name).png"))
   }
+  func test0Warm() { let g = open("warm"); drag([[g.x, g.top - 180, 0], [g.x, g.h - 4, 1.0]]); finish("warm") }
   func test1Dismiss() { let g = open("dismiss"); drag([[g.x, g.top - 180, 0], [g.x, g.h - 4, 1.0]]); finish("dismiss") }
   func test2Reverse() {
     let g = open("reverse")
