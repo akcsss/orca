@@ -36,5 +36,5 @@ final class DragTests: XCTestCase {
     app.webViews.textViews.firstMatch.typeText("more"); finish("repeat")
   }
   func test9Diagonal() { let g = open("sideways"); drag([[g.x - 60, g.top - 150, 0], [g.x + 90, g.top - 120, 0.5]]); finish("sideways") }
-  func test7Flick() { let g = open("flick"); drag([[g.x, g.top - 120, 0], [g.x, g.h - 30, 0.16]]); finish("flick") }
+  func test7Flick() { let g = open("flick"); drag([[g.x, g.top - 120, 0], [g.x, g.h - 30, 0.25]]); finish("flick") }
 }
