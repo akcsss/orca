@@ -11,10 +11,15 @@ jobs:
           - {os: macos-26, device: iPhone, id: iphone-26}
           - {os: macos-26, device: iPad, id: ipad-26}
           - {os: macos-15, device: iPhone, id: iphone-ios16, runtime: '16.4'}
+          - {os: xcode-27, device: 'iPhone 1', id: iphone-27, xcode: '27.1'}
+          - {os: xcode-27, device: Duo, id: duo-27, xcode: '27.1'}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v6
+      - if: matrix.xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with: {xcode-version: '${{ matrix.xcode }}'}
       - run: brew install xcodegen && xcodegen && xcodebuild -version && xcrun simctl list runtimes
       - name: Build
         run: xcodebuild build-for-testing -project DZ.xcodeproj -scheme DZ -destination 'generic/platform=iOS Simulator' -derivedDataPath dd | tail -60
