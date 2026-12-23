@@ -16266,11 +16266,11 @@ ${content.join("\n")}
     const caps = sizeCaps(inst._zod.def.checks);
     if (!caps.length)
       return;
-    const cap2 = Math.min(...caps.map((c) => c[0]));
+    const cap = Math.min(...caps.map((c) => c[0]));
     const parse3 = inst._zod.parse;
     inst._zod.parse = (payload, ctx) => {
       const n = size(payload.value);
-      if (n > cap2 && !ctx?.skipChecks && ctx?.direction !== "backward") {
+      if (n > cap && !ctx?.skipChecks && ctx?.direction !== "backward") {
         for (const [max, ch] of sizeCaps(inst._zod.def.checks)) {
           if (n > max && ch._zod.def.when(payload)) {
             const start = payload.issues.length;
@@ -19339,46 +19339,28 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
   var BRIDGE_CHAT_DISMISS_ZONE_NOTIFY = "chatDismissZone";
   var LIVE_KEYBOARD_INSET_CSS_VAR = "--orca-live-kb-inset";
   var LIVE_KEYBOARD_TRANSITION_CSS_VAR = "--orca-live-kb-transition-duration";
-  var cap = BRIDGE_MAX_SAFE_AREA_INSET;
-  var coord = number2().finite().min(0).max(cap);
-  var BridgeChatDismissZoneSchema = object({ composerTop: coord, composerHeight: coord }).refine((v) => v.composerTop > 0 && v.composerHeight > 0);
+  var coord = number2().finite().min(0).max(BRIDGE_MAX_SAFE_AREA_INSET);
+  var BridgeChatDismissZoneSchema = object({ composerHeight: coord, startBottom: coord, startLeft: coord, startRight: coord }).refine((v) => v.composerHeight > 0 && v.startBottom > 0 && v.startRight > v.startLeft);
   var BRIDGE_CHAT_DISMISS_ZONE_NOTIFY_FIELDS = {
     type: literal("notify"),
     name: literal(BRIDGE_CHAT_DISMISS_ZONE_NOTIFY),
     zone: BridgeChatDismissZoneSchema.nullable()
   };
-  var sameChatDismissZone = (a, b) => a === b || !!a && !!b && a.composerTop === b.composerTop && a.composerHeight === b.composerHeight;
+  var sameChatDismissZone = (a, b) => a === b || !!a && !!b && a.composerHeight === b.composerHeight && a.startBottom === b.startBottom && a.startLeft === b.startLeft && a.startRight === b.startRight;
   var half = (n) => Math.round(n * 2) / 2;
-  var clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
-  function normalizeChatDismissZone(raw, viewportHeight) {
-    if (!raw || !Number.isFinite(raw.composerTop) || !Number.isFinite(raw.composerHeight)) {
-      return null;
-    }
-    const maxY = viewportHeight && Number.isFinite(viewportHeight) && viewportHeight > 0 ? Math.min(viewportHeight, cap) : cap;
-    const top = clamp(raw.composerTop, 0, maxY);
-    const composerTop = half(top);
-    const composerHeight = Math.min(half(clamp(raw.composerHeight, 0, maxY - top)), cap);
-    return composerTop > 0 && composerHeight > 0 && composerTop <= cap ? { composerTop, composerHeight } : null;
-  }
-  function measureChatDismissZone({
-    barRect,
-    insetRect,
-    clipRect,
-    viewportHeight
-  }) {
-    if (!barRect || barRect.width <= 0 || barRect.height <= 0 || viewportHeight <= 0) {
-      return null;
-    }
-    const clipBottom = clipRect ? Math.min(viewportHeight, clipRect.bottom) : viewportHeight;
-    const top = Math.max(clipRect ? Math.max(0, clipRect.top) : 0, barRect.top);
-    if (Math.min(clipBottom, barRect.bottom) <= top) {
-      return null;
-    }
-    const bottom = insetRect && insetRect.height > 0 ? Math.max(barRect.bottom, insetRect.bottom) : barRect.bottom;
-    return normalizeChatDismissZone(
-      { composerTop: top, composerHeight: Math.max(0, Math.min(clipBottom, bottom) - top) },
-      viewportHeight
-    );
+  function measureChatDismissZone(args) {
+    const { bar, inset, lower, chat, viewport } = args;
+    const floor = Math.min(viewport.height, lower?.bottom ?? viewport.height);
+    const top = Math.max(0, bar.top, lower?.top ?? 0);
+    const column = chat ?? inset ?? bar;
+    const zone = {
+      composerHeight: half(Math.min(floor, Math.max(bar.bottom, inset?.bottom ?? 0)) - top),
+      // Queued cards and prompts sit in the lower region above the composer and take their own drags.
+      startBottom: half(Math.min(top, lower?.top ?? top)),
+      startLeft: half(Math.max(0, column.left)),
+      startRight: half(Math.min(viewport.width, column.right))
+    };
+    return Math.min(floor, bar.bottom) > top && BridgeChatDismissZoneSchema.safeParse(zone).success ? zone : null;
   }
   var isInteractiveKeyboardDragActive = () => Reflect.get(globalThis, "__orcaInteractiveKeyboardDrag") === true;
   var dragSettledListeners = /* @__PURE__ */ new Set();
@@ -19576,9 +19558,9 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
   }
   var SCROLL_REST_MS = 100;
   var QUEUED_EDITOR = '[data-testid="queued-card-editor"]';
-  function ActiveChatDismissZoneReporter({ anchorRef }) {
+  function ActiveChatDismissZoneReporter({ anchorRef, menuOpen }) {
     const keyboardHeight = useKeyboardOcclusion();
-    const active = keyboardHeight > 0;
+    const active = keyboardHeight > 0 && !menuOpen;
     const ownerRef = (0, import_react2.useRef)(null);
     const scheduleRef = (0, import_react2.useRef)(null);
     (0, import_react2.useLayoutEffect)(() => {
@@ -19607,10 +19589,11 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
         reportChatDismissZone(
           owner,
           measureChatDismissZone({
-            barRect: bar.getBoundingClientRect(),
-            insetRect: inset?.getBoundingClientRect() ?? null,
-            clipRect: lowerScroll?.getBoundingClientRect() ?? null,
-            viewportHeight: window.innerHeight
+            bar: bar.getBoundingClientRect(),
+            inset: inset?.getBoundingClientRect() ?? null,
+            lower: lowerScroll?.getBoundingClientRect() ?? null,
+            chat: chatRoot?.getBoundingClientRect() ?? null,
+            viewport: { width: window.innerWidth, height: window.innerHeight }
           })
         );
       };
@@ -19660,8 +19643,8 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
     }, [active, keyboardHeight]);
     return null;
   }
-  function ChatDismissZoneReporter({ anchorRef }) {
-    return Platform.OS === "web" && hasChatDismissZonePublisher() ? (0, import_react2.createElement)(ActiveChatDismissZoneReporter, { anchorRef }) : null;
+  function ChatDismissZoneReporter(props) {
+    return Platform.OS === "web" && hasChatDismissZonePublisher() ? (0, import_react2.createElement)(ActiveChatDismissZoneReporter, props) : null;
   }
 
   // ../../../../../../tmp/dz-harness/src/page.tsx

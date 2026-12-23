@@ -2,14 +2,46 @@ name: scratch chat dismiss zone iOS check
 on: {push: {branches: ['kelvin/scratch-chat-dismiss-zone']}}
 permissions: {contents: read}
 jobs:
-  types:
-    runs-on: xcode-27
-    timeout-minutes: 15
+  drag:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: macos-15, device: iPhone, id: iphone-15}
+          - {os: macos-26, device: iPhone, id: iphone-26}
+          - {os: macos-26, device: iPad, id: ipad-26}
+          - {os: macos-15, device: iPhone, id: iphone-ios16, runtime: '16.4'}
+          - {os: xcode-27, device: 'iPhone 1', id: iphone-27, xcode: '27.1'}
+          - {os: xcode-27, device: Duo, id: duo-27, xcode: '27.1'}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
     steps:
-      - uses: maxim-lobanov/setup-xcode@v1
-        with: {xcode-version: '27.1'}
-      - run: |
-          xcrun simctl list devicetypes -j | python3 -c "import json,sys; [print(d['name'],d.get('modelIdentifier'),d['bundlePath']) for d in json.load(sys.stdin)['devicetypes'] if 'iPhone' in d['name']][-14:]"
-          B=$(xcrun simctl list devicetypes -j | python3 -c "import json,sys; print([d['bundlePath'] for d in json.load(sys.stdin)['devicetypes'] if 'Duo' in d['name']][0])")
-          plutil -p "$B/Contents/Resources/profile.plist"
-          plutil -p "$B/Contents/Resources/capabilities.plist" | grep -i "fold\|hinge\|dual\|split\|DeviceName\|ProductType\|marketing" || true
+      - uses: actions/checkout@v6
+      - if: matrix.xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with: {xcode-version: '${{ matrix.xcode }}'}
+      - run: brew install xcodegen && xcodegen && xcodebuild -version && xcrun simctl list runtimes
+      - name: Build
+        run: xcodebuild build-for-testing -project DZ.xcodeproj -scheme DZ -destination 'generic/platform=iOS Simulator' -derivedDataPath dd | tail -60
+      - name: Get old runtime
+        if: matrix.runtime
+        run: xcodebuild -downloadPlatform iOS -buildVersion ${{ matrix.runtime }} | tail -3
+      - name: Drag
+        env: {DEV: '${{ matrix.device }}', RT: '${{ matrix.runtime }}'}
+        run: |
+          set -o pipefail
+          mkdir -p /tmp/dz-out
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
+          UDID=$(xcrun simctl list devices available -j | python3 -c "
+          import json,sys,os
+          d=json.load(sys.stdin)['devices']; rt=os.environ['RT'].replace('.','-')
+          ks=[k for k in sorted(d) if 'iOS' in k and (not rt or k.endswith('iOS-'+rt)) and any(os.environ['DEV'] in x['name'] for x in d[k])]
+          k=ks[-1]; x=[x for x in d[k] if os.environ['DEV'] in x['name']][0]; print(x['udid']); print(k,x['name'],file=sys.stderr)")
+          xcrun simctl boot $UDID; xcrun simctl bootstatus $UDID -b | tail -1
+          xcrun simctl spawn $UDID defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true
+          xcrun simctl io $UDID recordVideo --codec h264 /tmp/dz-out/run.mp4 & V=$!
+          xcodebuild test-without-building -project DZ.xcodeproj -scheme DZ -destination "id=$UDID" -derivedDataPath dd 2>&1 | grep -E "Test Case|error|XCTAssert|\*\*" ; R=$?
+          kill -INT $V; wait $V || true; exit $R
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: {name: 'dz-${{ matrix.id }}', path: /tmp/dz-out}

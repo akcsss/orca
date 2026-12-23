@@ -28,7 +28,7 @@ final class Host: UIView {
 final class VC: UIViewController, WKScriptMessageHandler {
   var host: Host!; var native: [[Double]] = []
   func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
-    let d = m.body as? [String: Double]; host.dismiss.setDismissZone(d?["composerTop"] == nil ? nil : d)
+    let d = m.body as? [String: Double]; host.dismiss.setDismissZone(d?["composerHeight"] == nil ? nil : d)
   }
   func js(_ s: String) { DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { self.host.webView.evaluateJavaScript(s, completionHandler: nil) } }
   override func viewDidLoad() {
