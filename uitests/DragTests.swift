@@ -14,8 +14,27 @@ final class DragTests: XCTestCase {
     Thread.sleep(forTimeInterval: 1.4)
     try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "/tmp/dz-out/\(name).png"))
   }
-  func run(_ v: String) { app.launchEnvironment["VARIANT"] = v; let g = open("diag-" + v); drag([[g.x, g.top - 180, 0], [g.x, g.top + 170, 0.8], [g.x, g.h - 4, 1.2]]); finish("diag-" + v) }
-  func test1() { run("base-probe") }
-  func test2() { run("ui-probe") }
-  func test3() { run("ui") }
+  func test1Dismiss() { let g = open("dismiss"); drag([[g.x, g.top - 180, 0], [g.x, g.h - 4, 1.0]]); finish("dismiss") }
+  func test2Reverse() {
+    let g = open("reverse")
+    drag([[g.x, g.top - 180, 0], [g.x, g.top + 170, 0.7], [g.x, g.top + 170, 0.9], [g.x, g.top - 60, 1.4]]); finish("reverse")
+    drag([[g.x, g.top - 180, 0], [g.x, g.h - 4, 1.0]]); finish("reverse-then-dismiss-shot")
+  }
+  func test3Hold() {
+    let g = open("holdlow")
+    drag([[g.x, g.top - 180, 0], [g.x, g.top + 140, 0.6], [g.x, g.top + 140, 1.4]]); finish("holdlow")
+  }
+  func test4TranscriptOnly() { let g = open("transcript"); drag([[g.x, g.top - 260, 0], [g.x, g.top - 60, 0.5]]); drag([[g.x, g.top - 60, 0], [g.x, g.top - 260, 0.5]]); finish("transcript") }
+  func test5FromComposer() { let g = open("composer"); drag([[g.x, g.top + 30, 0], [g.x, g.h - 4, 0.7]]); finish("composer") }
+  func test6Reopen() {
+    let g = open("reopen"); drag([[g.x, g.top - 180, 0], [g.x, g.h - 4, 0.6]]); Thread.sleep(forTimeInterval: 1.2)
+    app.webViews.textViews.firstMatch.tap(); Thread.sleep(forTimeInterval: 1.2); app.webViews.textViews.firstMatch.typeText("more"); finish("reopen")
+  }
+  func test8Repeat() {
+    let g = open("repeat")
+    for _ in 0..<3 { drag([[g.x, g.top - 180, 0], [g.x, g.top + 150, 0.6], [g.x, g.top - 60, 1.0]]); Thread.sleep(forTimeInterval: 0.5) }
+    app.webViews.textViews.firstMatch.typeText("more"); finish("repeat")
+  }
+  func test9Diagonal() { let g = open("sideways"); drag([[g.x - 60, g.top - 150, 0], [g.x + 90, g.top - 120, 0.5]]); finish("sideways") }
+  func test7Flick() { let g = open("flick"); drag([[g.x, g.top - 120, 0], [g.x, g.h - 30, 0.16]]); finish("flick") }
 }

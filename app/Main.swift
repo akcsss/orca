@@ -54,7 +54,7 @@ final class VC: UIViewController, WKScriptMessageHandler {
   func dump() {
     let out = ProcessInfo.processInfo.environment["OUT"] ?? NSTemporaryDirectory() + "x.json"
     host.webView.evaluateJavaScript("__report()") { r, e in
-      let s = "{\"page\":\(r as? String ?? "null"),\"err\":\"\(e.map { "\($0)" }?.replacingOccurrences(of: "\"", with: "'").replacingOccurrences(of: "\n", with: " ") ?? "")\",\"native\":\(self.native),\"fr\":\(self.host.webView.isFirstResponder),\"log\":\(String(data: try! JSONSerialization.data(withJSONObject: dzLog), encoding: .utf8)!)}"
+      let s = "{\"page\":\(r as? String ?? "null"),\"err\":\"\(e.map { "\($0)" }?.replacingOccurrences(of: "\"", with: "'").replacingOccurrences(of: "\n", with: " ") ?? "")\",\"native\":\(self.native),\"fr\":\(self.host.webView.isFirstResponder)}"
       try? s.write(toFile: out, atomically: true, encoding: .utf8)
     }
   }

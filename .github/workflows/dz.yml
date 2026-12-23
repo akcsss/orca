@@ -9,6 +9,8 @@ jobs:
         include:
           - {os: macos-15, device: iPhone, id: iphone-15}
           - {os: macos-26, device: iPhone, id: iphone-26}
+          - {os: macos-26, device: iPad, id: ipad-26}
+          - {os: macos-15, device: iPhone, id: iphone-ios16, runtime: '16.4'}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
