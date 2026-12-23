@@ -1,0 +1,17 @@
+name: DZ
+options: {deploymentTarget: {iOS: "16.4"}}
+settings: {CODE_SIGNING_ALLOWED: NO, SWIFT_VERSION: "5.9", GENERATE_INFOPLIST_FILE: YES, TARGETED_DEVICE_FAMILY: "1,2"}
+targets:
+  DZ:
+    type: application
+    platform: iOS
+    sources: [app, {path: page, buildPhase: resources}]
+    settings: {PRODUCT_BUNDLE_IDENTIFIER: dev.dz.app, INFOPLIST_KEY_UILaunchScreen_Generation: YES}
+  DZUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [uitests]
+    dependencies: [{target: DZ}]
+    settings: {PRODUCT_BUNDLE_IDENTIFIER: dev.dz.uitests, SWIFT_OBJC_BRIDGING_HEADER: uitests/Bridging.h}
+schemes:
+  DZ: {build: {targets: {DZ: all, DZUITests: [test]}}, test: {targets: [DZUITests]}}

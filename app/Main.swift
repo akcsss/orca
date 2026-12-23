@@ -1,0 +1,61 @@
+import UIKit
+import WebKit
+@main final class AppDelegate: UIResponder, UIApplicationDelegate {
+  var window: UIWindow?
+  func application(_ a: UIApplication, didFinishLaunchingWithOptions o: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+    window = UIWindow(frame: UIScreen.main.bounds); window?.rootViewController = VC(); window?.makeKeyAndVisible(); return true
+  }
+}
+final class Host: UIView {
+  let back = UIPanGestureRecognizer(); let dismiss = MobileWebShellInteractiveKeyboardDismiss(); let webView: WKWebView
+  init(_ config: WKWebViewConfiguration) {
+    webView = WKWebView(frame: .zero, configuration: config)
+    super.init(frame: .zero)
+    back.isEnabled = false; addGestureRecognizer(back)
+    dismiss.install(in: self, backEdgePan: back)
+    webView.isInspectable = false
+    webView.scrollView.contentInsetAdjustmentBehavior = .never; webView.scrollView.bounces = false
+    webView.translatesAutoresizingMaskIntoConstraints = false; addSubview(webView)
+    NSLayoutConstraint.activate([webView.topAnchor.constraint(equalTo: topAnchor), webView.bottomAnchor.constraint(equalTo: bottomAnchor), webView.leadingAnchor.constraint(equalTo: leadingAnchor), webView.trailingAnchor.constraint(equalTo: trailingAnchor)])
+    webView.scrollView.panGestureRecognizer.require(toFail: back)
+    dismiss.attach(webView: webView)
+    hideKeyboardAccessoryBar(of: webView); ignoreKeyboardNotifications(in: webView)
+  }
+  required init?(coder: NSCoder) { fatalError() }
+  override func didMoveToWindow() { super.didMoveToWindow(); dismiss.windowAttachmentDidChange(attached: window != nil) }
+  override func layoutSubviews() { super.layoutSubviews(); dismiss.hostLayoutDidChange(bounds: bounds) }
+}
+final class VC: UIViewController, WKScriptMessageHandler {
+  var host: Host!; var native: [[Double]] = []
+  func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
+    let d = m.body as? [String: Double]; host.dismiss.setDismissZone(d?["composerTop"] == nil ? nil : d)
+  }
+  func js(_ s: String) { DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { self.host.webView.evaluateJavaScript(s, completionHandler: nil) } }
+  override func viewDidLoad() {
+    super.viewDidLoad(); view.backgroundColor = .white
+    let config = WKWebViewConfiguration(); config.userContentController.add(self, name: "zone")
+    host = Host(config); host.frame = view.bounds; host.autoresizingMask = [.flexibleWidth, .flexibleHeight]; view.addSubview(host)
+    host.dismiss.onDragActiveChange = { [weak self] a in self?.js("__shell.drag(\(a))") }
+    for (n, k) in [(UIResponder.keyboardWillShowNotification, "keyboardWillShow"), (UIResponder.keyboardWillHideNotification, "keyboardWillHide"), (UIResponder.keyboardWillChangeFrameNotification, "keyboardWillChangeFrame")] {
+      NotificationCenter.default.addObserver(forName: n, object: nil, queue: .main) { [weak self] note in
+        guard let self, let f = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue else { return }
+        let d = ((note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? NSNumber)?.doubleValue ?? 0) * 1000
+        self.js("__shell.kb('\(k)',\(f.minY),\(f.height),\(d),\(self.view.window?.bounds.height ?? 0),\(UIScreen.main.bounds.height))")
+      }
+    }
+    host.webView.loadFileURL(Bundle.main.url(forResource: "index", withExtension: "html")!, allowingReadAccessTo: Bundle.main.bundleURL)
+    let link = CADisplayLink(target: self, selector: #selector(tick)); link.add(to: .main, forMode: .common)
+    Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in self?.dump() }
+  }
+  @objc func tick() {
+    let f = host.webView.keyboardLayoutGuide.layoutFrame, o = Double(max(0, host.webView.bounds.maxY - f.minY))
+    if native.last?[1] != o { native.append([CACurrentMediaTime() * 1000, o]) }
+  }
+  func dump() {
+    let out = ProcessInfo.processInfo.environment["OUT"] ?? NSTemporaryDirectory() + "x.json"
+    host.webView.evaluateJavaScript("__report()") { r, e in
+      let s = "{\"page\":\(r as? String ?? "null"),\"err\":\"\(e.map { "\($0)" }?.replacingOccurrences(of: "\"", with: "'").replacingOccurrences(of: "\n", with: " ") ?? "")\",\"native\":\(self.native),\"fr\":\(self.host.webView.isFirstResponder)}"
+      try? s.write(toFile: out, atomically: true, encoding: .utf8)
+    }
+  }
+}
