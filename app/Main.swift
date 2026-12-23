@@ -5,11 +5,17 @@ import WebKit
     let c = UISceneConfiguration(name: nil, sessionRole: s.role); c.delegateClass = SceneDelegate.self; return c
   }
 }
+final class LogWindow: UIWindow {
+  override func sendEvent(_ e: UIEvent) {
+    for t in e.allTouches ?? [] where t.phase != .moved && t.phase != .stationary { dz("touch \(t.phase.rawValue) y=\(Int(t.location(in: self).y))") }
+    super.sendEvent(e)
+  }
+}
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   var window: UIWindow?
   func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
     guard let ws = scene as? UIWindowScene else { return }
-    window = UIWindow(windowScene: ws); window?.rootViewController = VC(); window?.makeKeyAndVisible()
+    window = LogWindow(windowScene: ws); window?.rootViewController = VC(); window?.makeKeyAndVisible()
   }
 }
 final class Host: UIView {
@@ -18,7 +24,7 @@ final class Host: UIView {
     webView = WKWebView(frame: .zero, configuration: config)
     super.init(frame: .zero)
     back.isEnabled = false; addGestureRecognizer(back)
-    dismiss.install(in: self, backEdgePan: back)
+    if ProcessInfo.processInfo.environment["CONTROL"] == nil { dismiss.install(in: self, backEdgePan: back) }
     webView.isInspectable = false
     webView.scrollView.contentInsetAdjustmentBehavior = .never; webView.scrollView.bounces = false
     webView.translatesAutoresizingMaskIntoConstraints = false; addSubview(webView)
@@ -55,7 +61,7 @@ final class VC: UIViewController, WKScriptMessageHandler {
   func dump() {
     let out = ProcessInfo.processInfo.environment["OUT"] ?? NSTemporaryDirectory() + "x.json"
     host.webView.evaluateJavaScript("__report()") { r, e in
-      let s = "{\"page\":\(r as? String ?? "null"),\"err\":\"\(e.map { "\($0)" }?.replacingOccurrences(of: "\"", with: "'").replacingOccurrences(of: "\n", with: " ") ?? "")\",\"native\":[],\"guide\":\(Mirror(reflecting: self.host.dismiss).children.contains { $0.label == "guide" && !"\($0.value)".hasPrefix("nil") }),\"fr\":\(self.host.webView.isFirstResponder)}"
+      let s = "{\"page\":\(r as? String ?? "null"),\"err\":\"\(e.map { "\($0)" }?.replacingOccurrences(of: "\"", with: "'").replacingOccurrences(of: "\n", with: " ") ?? "")\",\"native\":[],\"log\":\(String(data: try! JSONSerialization.data(withJSONObject: dzLog), encoding: .utf8)!),\"guide\":\(Mirror(reflecting: self.host.dismiss).children.contains { $0.label == "guide" && !"\($0.value)".hasPrefix("nil") }),\"fr\":\(self.host.webView.isFirstResponder)}"
       try? s.write(toFile: out, atomically: true, encoding: .utf8)
     }
   }

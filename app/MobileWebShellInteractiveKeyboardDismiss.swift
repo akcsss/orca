@@ -6,7 +6,7 @@ private final class InteractiveKeyboardDismissScrollView: UIScrollView {
   var shouldBeginPan: ((UIPanGestureRecognizer) -> Bool)?
   var shouldRecognizeSimultaneously: ((UIGestureRecognizer, UIGestureRecognizer) -> Bool)?
   override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
-    if g === panGestureRecognizer, let shouldBeginPan { return shouldBeginPan(panGestureRecognizer) }
+    if g === panGestureRecognizer, let shouldBeginPan { let v = shouldBeginPan(panGestureRecognizer); dz("shouldBegin \(v)"); return v }
     return super.gestureRecognizerShouldBegin(g)
   }
   @objc(gestureRecognizer:shouldRecognizeSimultaneouslyWithGestureRecognizer:)
@@ -120,9 +120,12 @@ final class MobileWebShellInteractiveKeyboardDismiss: NSObject {
   }
   private func shouldBeginHelperPan(_ pan: UIPanGestureRecognizer) -> Bool {
     guard let hostView, let z = dismissZone, currentKeyboardOverlap() > 0, pan.numberOfTouches == 1 else { return false }
+    // The zone is in page px, which match the view's only while the page isn't pinched larger.
+    guard let webView, webView.scrollView.zoomScale <= 1.01 else { return false }
     let loc = pan.location(in: hostView), tr = pan.translation(in: hostView), vel = pan.velocity(in: hostView)
     let start = CGPoint(x: loc.x - tr.x, y: loc.y - tr.y)
     // UIKit often asks after a single move, when velocity is still zero; refusing then refuses the whole drag.
+    dz("begin? start=\(start) vel=\(vel) overlap=\(currentKeyboardOverlap()) z=\(z.startBottom)")
     let heading = vel == .zero ? tr : vel
     return start.x > Self.backEdgeExclusionPx && heading.y > abs(heading.x) && start.y >= 0 && start.y < z.startBottom
       && start.x >= z.startLeft && start.x <= z.startRight
@@ -140,6 +143,7 @@ final class MobileWebShellInteractiveKeyboardDismiss: NSObject {
     return (isKeyboardVisible == false || overlap <= webView.safeAreaInsets.bottom + 1) ? 0 : overlap
   }
   @objc private func handleHelperPan(_ pan: UIPanGestureRecognizer) {
+    if pan.state != .changed { dz("pan \(pan.state.rawValue) overlap \(currentKeyboardOverlap())") }
     if pan.state == .began || (pan.state == .changed && displayLink == nil) { watchForKeyboardMove() }
     else if pan.state == .ended || pan.state == .cancelled || pan.state == .failed { endInteractiveDrag() }
   }
@@ -224,3 +228,6 @@ final class MobileWebShellInteractiveKeyboardDismiss: NSObject {
   private static func roundHalf(_ value: CGFloat) -> Double { (max(0, Double(value)) * 2.0).rounded() / 2.0 }
   private static func formatPx(_ value: Double) -> String { value == value.rounded() ? String(Int(value)) : String(format: "%.1f", value) }
 }
+
+var dzLog: [String] = []
+func dz(_ m: String) { if dzLog.count < 400 { dzLog.append("\(Int(CACurrentMediaTime()*1000)) \(m)") } }
