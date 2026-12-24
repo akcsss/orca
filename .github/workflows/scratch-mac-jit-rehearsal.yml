@@ -72,7 +72,9 @@ jobs:
           node_helper="$RUNNER_TEMP/teamless/Orca Agents.app"
           mkdir -p "$RUNNER_TEMP/teamless"
           ditto "$genuine" "$node_helper"
-          codesign --force --sign - --preserve-metadata=identifier,entitlements,flags "$node_helper"
+          for code in "$node_helper/Contents/MacOS/orca-process-query" "$node_helper/Contents/MacOS/orca-terminal-host" "$node_helper"; do
+            codesign --force --sign - --preserve-metadata=identifier,entitlements,flags "$code"
+          done
           node "$TOOL" bundle --node-helper "$node_helper" --runtime .build/daemon-jit/orca-daemon-runtime --bundle "$JIT_BUNDLE" --identity -
           echo "REHEARSED bundle"
           # Only Apple can make the next check pass, so it must be the one that stops pack.
