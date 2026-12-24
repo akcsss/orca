@@ -12,6 +12,7 @@ import { scheduleTerminalHistoryPermissionRepair } from '../history/storage/term
 import { getDaemonLogFilePath } from '../../observability/logs-directory'
 import { daemonRuntimeDirFor } from '../endpoint/publication/daemon-runtime-dir'
 import { DaemonClient } from '../transport/client/daemon-client'
+import { resolveNodePartnerDaemonHost } from '../executable-host/linux/orcad-node-partner-daemon'
 import { daemonRecoveryProbeTimeoutMs } from './daemon-recovery-budget'
 import { remainingDaemonRequestTimeoutMs } from './daemon-request-deadline'
 import { PROTOCOL_VERSION } from '../protocol/daemon-protocol-version'
@@ -66,6 +67,16 @@ export function getDaemonEntryPath(entryFileName: DaemonEntryFileName = 'daemon-
   return existsSync(directEntryPath)
     ? directEntryPath
     : join(basePath, 'out', 'main', entryFileName)
+}
+
+export function resolveDaemonEntry(entryFileName: DaemonEntryFileName = 'daemon-entry.js'): {
+  entryPath: string
+  nodePartnerExecPath?: string
+} {
+  const partner = resolveNodePartnerDaemonHost()
+  return partner
+    ? { entryPath: join(partner.directory, entryFileName), nodePartnerExecPath: partner.execPath }
+    : { entryPath: getDaemonEntryPath(entryFileName) }
 }
 
 /** Recycle drained stale packaged daemons on every platform: on macOS for TCC, everywhere so a

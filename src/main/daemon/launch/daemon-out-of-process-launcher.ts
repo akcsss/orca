@@ -9,7 +9,7 @@ import type { DaemonClient } from '../transport/client/daemon-client'
 import { createPreservedDaemonHandle } from './daemon-preserved-handle'
 import { LOCAL_PTY_STARTUP_FAIL_OPEN_TIMEOUT_MS } from '../../startup/pty-startup/first-window-startup-services'
 import * as launchedChild from './daemon-launched-child'
-import { getDaemonEntryPath, probeDaemonSocket as probeSocket } from './daemon-launch-paths'
+import { resolveDaemonEntry, probeDaemonSocket as probeSocket } from './daemon-launch-paths'
 import { materializeRelocatedDaemonHost } from '../executable-host/windows/daemon-host-relocation'
 import { pruneDaemonHostStaging } from '../executable-host/windows/daemon-host-prune'
 import * as appImageLaunch from '../executable-host/linux/daemon-appimage-launch'
@@ -20,7 +20,6 @@ import { launchMacDaemonFromStableBundle } from '../executable-host/macos/macos-
 import { DAEMON_RECOVERY_BUDGET_MS } from './daemon-recovery-budget'
 import { getDaemonPidPath, type DaemonLauncher, type DaemonProcessHandle } from './daemon-spawner'
 import { type DaemonLaunchPolicy, prepareDaemonReplacement } from './daemon-replacement-preflight'
-export type { DaemonLaunchPolicy }
 import { createSameProtocolHandoverAttempt } from './daemon-live-handover'
 import { resolveDaemonFdClosingExec } from './daemon-fd-closing-exec'
 import { ensureDaemonSocketDir } from '../endpoint/publication/daemon-socket-endpoint-path'
@@ -51,7 +50,8 @@ export function createOutOfProcessLauncher(
   ) =>
     runHostDaemonLaunch(async (signal) => {
       signal.throwIfAborted()
-      const entryPath = getDaemonEntryPath(policy.entryFileName)
+      const daemonEntry = resolveDaemonEntry(policy.entryFileName)
+      const { entryPath } = daemonEntry
       // Adoption and preflight share one absolute recovery budget.
       const launchStartedAtMs = Date.now()
       const recoveryDeadlineMs = launchStartedAtMs + DAEMON_RECOVERY_BUDGET_MS
@@ -94,7 +94,7 @@ export function createOutOfProcessLauncher(
         let generation = resolveGeneration()
         const extractedGeneration = generation && 'launch' in generation ? generation.launch : null
         const launchParams = {
-          entryPath,
+          ...daemonEntry,
           userDataPath: environment.getPath('userData'),
           socketPath,
           tokenPath,
