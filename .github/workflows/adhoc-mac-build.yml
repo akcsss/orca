@@ -464,6 +464,22 @@ jobs:
         with:
           out-dir: ${{ runner.temp }}/bun-aot-runtime
 
+      - wait: bun-aot
+
+      # Scratch only, and before any signing secret is present: its build ends by running the runtime.
+      # Reuses the Bun the step above downloaded and checksum-verified.
+      - name: Build JIT terminal daemon (macOS ${{ matrix.arch }})
+        shell: bash
+        env:
+          ORCAD_BUN_EXECUTABLE: ${{ runner.temp }}/orca-bun-aot-1.5.0/package/bin/bun
+          APP_VERSION: ${{ needs.orcad-template-support.outputs.version }}
+        run: |
+          set -euo pipefail
+          [[ "$("$ORCAD_BUN_EXECUTABLE" --revision)" == "1.5.0+9749a871a" ]]
+          node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON \
+            config/scripts/desktop-build/build-daemon-jit-runtime.mjs \
+            --app-version "$APP_VERSION" --out-dir "$RUNNER_TEMP/daemon-jit"
+
       - name: Wait for the qualified adhoc draft before signing
         uses: actions/github-script@v8
         with:
@@ -514,7 +530,7 @@ jobs:
 
       - wait: mac-rust
 
-      - wait: [bun-aot, mac-addon-headers]
+      - wait: mac-addon-headers
 
       - name: Verify bundled Bun AOT runtime asset ready
         if: ${{ hashFiles('config/bundled-bun-aot-runtime.cjs') != '' }}
@@ -562,6 +578,85 @@ jobs:
           codesign --verify --deep --strict "$app_dir/Orca.app"
           xcrun stapler validate "$app_dir/Orca.app"
 
+      # Scratch only. Signs and notarizes the JIT helper like the app above; neither command runs it.
+      - name: Sign, notarize and pack the JIT helper
+        shell: bash
+        env:
+          MAC_ARCH: ${{ matrix.arch }}
+          JIT_BUNDLE: ${{ runner.temp }}/jit/Orca Agents.app
+          CERTS: ${{ secrets.MAC_CERTS }}
+          CERTS_PASSWORD: ${{ secrets.MAC_CERTS_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          app_dir=dist/mac
+          if [[ "$MAC_ARCH" == arm64 ]]; then app_dir=dist/mac-arm64; fi
+          node_helper="$PWD/$app_dir/Orca.app/Contents/Helpers/Orca Agents.app"
+          keychain="$RUNNER_TEMP/jit-signing.keychain-db"
+          password="$(uuidgen)"
+          trap 'rm -f "$RUNNER_TEMP/jit-certs.p12"; security delete-keychain "$keychain" || true' EXIT
+          printf %s "$CERTS" | base64 --decode >"$RUNNER_TEMP/jit-certs.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/jit-certs.p12" -k "$keychain" -P "$CERTS_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          identity="$(security find-identity -v -p codesigning "$keychain" | awk '/Developer ID Application/ { print $2; exit }')"
+          node config/scripts/desktop-build/build-mac-daemon-jit-asset.mjs bundle \
+            --node-helper "$node_helper" --runtime "$RUNNER_TEMP/daemon-jit/orca-daemon-runtime" \
+            --bundle "$JIT_BUNDLE" --identity "$identity" --team-id "$TEAM_ID"
+          ditto -c -k --keepParent "$JIT_BUNDLE" "$RUNNER_TEMP/jit-notarize.zip"
+          SECONDS=0
+          xcrun notarytool submit "$RUNNER_TEMP/jit-notarize.zip" --wait --timeout 30m \
+            --apple-id "$APPLE_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD" --team-id "$TEAM_ID"
+          echo "notarized in ${SECONDS}s"
+          xcrun stapler staple "$JIT_BUNDLE"
+          node config/scripts/desktop-build/build-mac-daemon-jit-asset.mjs pack \
+            --node-helper "$node_helper" --bundle "$JIT_BUNDLE" --team-id "$TEAM_ID" --out-dir "$RUNNER_TEMP/jit-asset"
+
+      # Scratch only: macOS keys privacy permissions to these values.
+      - name: Compare the JIT helper with v1.4.321's
+        shell: bash
+        env:
+          ZIP: ${{ matrix.arch == 'arm64' && 'Orca-1.4.321-arm64-mac.zip' || 'Orca-1.4.321-mac.zip' }}
+          ZIP_SHA256: ${{ matrix.arch == 'arm64' && '36cb1d971e07e4f458792bf3aaa522451ca94916a5b53c6f1adb2cf7d976feb3' || 'aacaafdadf969cc67611f68bf7a0b967660f61935fc2e88f33659d4f7f40ecce' }}
+          JIT_BUNDLE: ${{ runner.temp }}/jit/Orca Agents.app
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/helper-compare"
+          mkdir -p "$work/released"
+          curl -fsSL -o "$work/released.zip" "https://github.com/stablyai/orca/releases/download/v1.4.321/$ZIP"
+          echo "$ZIP_SHA256  $work/released.zip" | shasum -a 256 -c -
+          ditto -xk "$work/released.zip" "$work/released"
+          codesign --verify --deep --strict "$work/released/Orca.app"
+          describe() {
+            local info="$1/Contents/Info.plist"
+            codesign -dvv "$1" 2>&1 | grep -E '^(Identifier|TeamIdentifier|Authority)=|flags='  | sed -E 's/^CodeDirectory.*flags=/flags=/; s/ hashes=.*//'
+            codesign -d -r- "$1" 2>/dev/null
+            dwarfdump --uuid "$1/Contents/MacOS/Orca Agents" | cut -d' ' -f2,3
+            for key in CFBundleIdentifier CFBundleName CFBundleDisplayName CFBundleExecutable; do
+              echo "$key=$(plutil -extract "$key" raw "$info" 2>/dev/null || echo none)"
+            done
+            plutil -convert json -o - "$info" | jq -S 'with_entries(select(.key | endswith("UsageDescription")))'
+            codesign -d --entitlements - --xml "$1" 2>/dev/null | plutil -convert json -o - - | jq -S .
+          }
+          describe "$work/released/Orca.app/Contents/Helpers/Orca Agents.app" >"$work/node.txt"
+          describe "$JIT_BUNDLE" >"$work/jit.txt"
+          cat "$work/node.txt"
+          grep -q '^TeamIdentifier=[A-Z0-9]\{10\}$' "$work/node.txt"
+          grep -q 'com.apple.security.cs.allow-jit' "$work/node.txt"
+          diff -u "$work/node.txt" "$work/jit.txt"
+          rm -rf "$work"
+
+      # The step above deleted its keychain, and this one is given no secret.
+      - name: Open a terminal through the signed JIT helper
+        env:
+          JIT_BUNDLE: ${{ runner.temp }}/jit/Orca Agents.app
+        run: node config/scripts/desktop-build/build-mac-daemon-jit-asset.mjs check --bundle "$JIT_BUNDLE"
+
       - name: Verify this architecture's updater files
         env:
           MAC_ARCH: ${{ matrix.arch }}
@@ -606,6 +701,13 @@ jobs:
           if (( ${#assets[@]} > 0 )); then
             gh release upload "$TAG" "${assets[@]}" --repo "$ADHOC_REPO" --clobber
           fi
+
+      - name: Upload the JIT helper
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app_token.outputs.token }}
+          TAG: v${{ needs.orcad-template-support.outputs.version }}
+        run: gh release upload "$TAG" "$RUNNER_TEMP"/jit-asset/orca-daemon-runtime-darwin-* --repo "$ADHOC_REPO" --clobber
 
       - name: Stage verified architecture manifest
         uses: actions/upload-artifact@v7
