@@ -1,0 +1,132 @@
+name: Scratch macOS JIT rehearsal
+# Never merge. No secrets: rehearses the unsigned build and the comparison with the real released helper.
+on:
+  push:
+    branches: [nwparker/scratch-mac-jit-rehearsal]
+permissions:
+  contents: read
+jobs:
+  rehearse:
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x64]
+    runs-on: ${{ matrix.arch == 'arm64' && 'macos-15' || 'macos-15-intel' }}
+    timeout-minutes: 40
+    env:
+      TEAM_ID: 6CX3WHS9HZ
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: pnpm/setup@703c52620218391530e48b9e8870d5c0082e1b9b # v2
+        with:
+          install: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
+      - name: Build and check the runtime
+        env:
+          TAG: v1.4.321
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm rebuild bun
+          pnpm run build:packages
+          ORCAD_BUN_EXECUTABLE="$PWD/node_modules/.bin/bun" \
+            node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON \
+            config/scripts/desktop-build/build-daemon-jit-runtime.mjs \
+            --app-version "${TAG#v}" --out-dir .build/daemon-jit
+      # Its signed Node helper supplies the native helpers and is what the new one must match.
+      - name: Fetch and verify this release's app
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v1.4.321
+          SUFFIX: ${{ matrix.arch == 'arm64' && '-arm64-mac.zip' || '-mac.zip' }}
+        run: |
+          set -euo pipefail
+          ZIP="Orca-${TAG#v}$SUFFIX"
+          mkdir -p .build/release
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$ZIP" --dir .build
+          ditto -x -k ".build/$ZIP" .build/release
+          codesign --verify --deep --strict \
+            -R "=identifier \"com.stablyai.orca\" and anchor apple generic and certificate leaf[subject.OU] = \"$TEAM_ID\" and notarized" \
+            .build/release/Orca.app
+      - name: Run bundle, pack and check against the real released helper
+        env:
+          JIT_BUNDLE: ${{ runner.temp }}/jit/Orca Agents.app
+          TOOL: config/scripts/desktop-build/build-mac-daemon-jit-asset.mjs
+        run: |
+          set -euo pipefail
+          genuine=".build/release/Orca.app/Contents/Helpers/Orca Agents.app"
+          node_helper="$RUNNER_TEMP/teamless/Orca Agents.app"
+          mkdir -p "$RUNNER_TEMP/teamless"
+          ditto "$genuine" "$node_helper"
+          codesign --force --sign - --preserve-metadata=identifier,entitlements,flags "$node_helper"
+          node "$TOOL" bundle --node-helper "$node_helper" --runtime .build/daemon-jit/orca-daemon-runtime --bundle "$JIT_BUNDLE" --identity -
+          echo "REHEARSED bundle"
+          # Only Apple can make the next check pass, so it must be the one that stops pack.
+          if node "$TOOL" pack --node-helper "$node_helper" --bundle "$JIT_BUNDLE" --out-dir "$RUNNER_TEMP/refused" >pack.log 2>&1; then echo "::error::pack accepted an unnotarized helper"; exit 1; fi
+          cat pack.log
+          grep -q 'macos-daemon-jit-host] OK' pack.log
+          grep -q 'Command failed: /usr/bin/codesign --verify --strict -R =notarized' pack.log
+          test ! -e "$RUNNER_TEMP/refused"
+          echo "REHEARSED pack refuses at notarization"
+          # Both Apple checks, on the genuine notarized helper. Stapling needs no credentials.
+          ditto "$genuine" "$RUNNER_TEMP/genuine/Orca Agents.app"
+          xcrun stapler staple "$RUNNER_TEMP/genuine/Orca Agents.app"
+          /usr/bin/codesign --verify --strict -R =notarized "$RUNNER_TEMP/genuine/Orca Agents.app"
+          /usr/bin/xcrun stapler validate "$RUNNER_TEMP/genuine/Orca Agents.app"
+          echo "REHEARSED notarization checks"
+          # What pack does after them.
+          cat >"$RUNNER_TEMP/rest.mjs" <<'EOF'
+          import { createRequire } from 'node:module'
+          const root = process.argv[2]
+          const { archiveMacDaemonJitHost } = createRequire(root + '/')('./config/scripts/macos/terminal-host-bundle/macos-daemon-jit-host-bundle.cjs')
+          const { packDaemonJitAsset } = await import(root + '/config/scripts/desktop-build/daemon-jit-release-asset.mjs')
+          archiveMacDaemonJitHost(process.argv[3], process.argv[4])
+          packDaemonJitAsset(process.argv[4], '.build/asset')
+          EOF
+          node "$RUNNER_TEMP/rest.mjs" "$PWD" "$JIT_BUNDLE" "$RUNNER_TEMP/helper.tar"
+          ls -l .build/asset
+          mkdir .build/unpacked
+          node -e 'const fs=require("node:fs");fs.writeFileSync(process.argv[2],require("node:zlib").zstdDecompressSync(fs.readFileSync(process.argv[1])))' \
+            ".build/asset/orca-daemon-runtime-darwin-${{ matrix.arch }}.zst" .build/helper.tar
+          tar -xf .build/helper.tar -C .build/unpacked
+          codesign --verify --strict ".build/unpacked/Orca Agents.app"
+          node "$TOOL" check --bundle ".build/unpacked/Orca Agents.app"
+          echo "REHEARSED pack and check"
+      - name: Compare the JIT helper with v1.4.321's
+        shell: bash
+        env:
+          ZIP: ${{ matrix.arch == 'arm64' && 'Orca-1.4.321-arm64-mac.zip' || 'Orca-1.4.321-mac.zip' }}
+          ZIP_SHA256: ${{ matrix.arch == 'arm64' && '36cb1d971e07e4f458792bf3aaa522451ca94916a5b53c6f1adb2cf7d976feb3' || 'aacaafdadf969cc67611f68bf7a0b967660f61935fc2e88f33659d4f7f40ecce' }}
+          JIT_BUNDLE: ${{ runner.temp }}/jit/Orca Agents.app
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/helper-compare"
+          mkdir -p "$work/released"
+          curl -fsSL -o "$work/released.zip" "https://github.com/stablyai/orca/releases/download/v1.4.321/$ZIP"
+          echo "$ZIP_SHA256  $work/released.zip" | shasum -a 256 -c -
+          ditto -xk "$work/released.zip" "$work/released"
+          codesign --verify --deep --strict "$work/released/Orca.app"
+          describe() {
+            local info="$1/Contents/Info.plist"
+            codesign -dvv "$1" 2>&1 | grep -E '^(Identifier|TeamIdentifier|Authority)=|flags='  | sed -E 's/^CodeDirectory.*flags=/flags=/; s/ hashes=.*//'
+            codesign -d -r- "$1" 2>/dev/null
+            dwarfdump --uuid "$1/Contents/MacOS/Orca Agents" | cut -d' ' -f2,3
+            for key in CFBundleIdentifier CFBundleName CFBundleDisplayName CFBundleExecutable; do
+              echo "$key=$(plutil -extract "$key" raw "$info" 2>/dev/null || echo none)"
+            done
+            plutil -convert json -o - "$info" | jq -S 'with_entries(select(.key | endswith("UsageDescription")))'
+            codesign -d --entitlements - --xml "$1" 2>/dev/null | plutil -convert json -o - - | jq -S .
+          }
+          describe "$work/released/Orca.app/Contents/Helpers/Orca Agents.app" >"$work/node.txt"
+          describe "$JIT_BUNDLE" >"$work/jit.txt"
+          cat "$work/node.txt"
+          grep -q '^TeamIdentifier=[A-Z0-9]\{10\}$' "$work/node.txt"
+          grep -q 'com.apple.security.cs.allow-jit' "$work/node.txt"
+          diff -u "$work/node.txt" "$work/jit.txt" || true
+          rm -rf "$work"
