@@ -1,0 +1,26 @@
+# Pass rule for a JIT Bun server core against Node
+
+Written before the first runner result. Terminal daemon on Node in every arm. Synthetic data only.
+
+**Arms**, all up together in one job, one active at a time, order random within each round:
+`nodeA`, `nodeB` (identical), `jit`, `fast` (jit + ASCII fast path), `fastmem` (fast + `--smol`, forced RAM size, shrink when quiet).
+
+**Reference:** the mean of `nodeA` and `nodeB` in the same round. For the identical-arm check: `nodeB - nodeA`.
+
+**Statistic:** p50 rows and output times: median over rounds of the paired difference. p95 rows: difference of the p95 of all samples pooled. 95% interval: bootstrap over whole rounds within each job (4,000 draws for medians, 600 for p95).
+
+| Row                                  | Margin                          |
+| ------------------------------------ | ------------------------------- |
+| Typing during a flood, p50           | 5 ms                            |
+| Typing during a flood, p95           | 10 ms, or 10% of Node if larger |
+| Ctrl+C until the prompt is back, p50 | 5 ms                            |
+| Ctrl+C until the prompt is back, p95 | 10 ms, or 10% of Node if larger |
+| 10 MB plain output                   | 5%                              |
+| 5 MB colour output                   | 5%                              |
+
+1. **The runners must be able to tell.** For each row the `nodeB - nodeA` interval includes 0 and reaches no further than the margin either way. If not, add rounds once (double). Still not: the row is "not resolved", which means not proven, which means we do not ship.
+2. **An arm passes** only if on every row the upper end of its interval is within the margin, and it is not reliably slower by a small amount either: the lower end is at most 1 ms (1% for output).
+3. **No failed operation** in the arm that Node does not also have.
+4. **No picking winners.** The first run only chooses one arm. That arm must pass again in a second, separate run with `nodeA` and `nodeB`; the second run decides.
+
+Reported without a gate: quiet typing, CPU. Any row where Bun is slower is listed first.

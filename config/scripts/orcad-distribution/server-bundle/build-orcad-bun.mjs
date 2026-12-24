@@ -202,12 +202,14 @@ const baseBunArgs = [
   join(ROOT, ORCAD_BUN_ENTRY_POINT),
   '--compile',
   '--minify',
+  ...(process.env.ORCAD_BENCH_JIT ? ['--bytecode', '--format=esm', '--trim'] : []),
+  ...(process.env.ORCAD_BENCH_JIT === 'fast' ? ['--define', '__ORCA_DAEMON_JIT__=true'] : []),
   '--no-compile-autoload-dotenv',
   '--no-compile-autoload-bunfig',
   '--define',
   `__ORCA_CLI_VERSION__=${JSON.stringify(rootPackageVersion)}`,
   '--define',
-  `__ORCA_BUN_AOT__=${enableAot ? 'true' : 'false'}`,
+  `__ORCA_BUN_AOT__=${enableAot || process.env.ORCAD_BENCH_JIT ? 'true' : 'false'}`,
   // Bun aliases import.meta.env to process.env, so an undefined MODE would follow the host's environment.
   ...Object.entries(ORCAD_PRODUCTION_DEFINES).flatMap(([name, value]) => [
     '--define',
