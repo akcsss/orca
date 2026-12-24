@@ -72,6 +72,7 @@ jobs:
           cat pack.log
           grep -q 'macos-daemon-jit-host] OK' pack.log
           grep -q 'Command failed: /usr/bin/codesign --verify --strict -R =notarized' pack.log
+          grep -q 'test-requirement: code failed to satisfy specified code requirement' pack.log
           test ! -e "$RUNNER_TEMP/refused"
           echo "REHEARSED pack refuses at notarization"
           # Both Apple checks, on the genuine notarized helper. Stapling needs no credentials.
@@ -129,4 +130,11 @@ jobs:
           grep -q '^TeamIdentifier=[A-Z0-9]\{10\}$' "$work/node.txt"
           grep -q 'com.apple.security.cs.allow-jit' "$work/node.txt"
           diff -u "$work/node.txt" "$work/jit.txt" || true
+          # Only what the release certificate decides may differ.
+          comparable() { grep -vE '^(TeamIdentifier|Authority)=|^(# )?designated => ' "$1" | sed 's/^flags=0x10002(adhoc,runtime)$/flags=0x10000(runtime)/'; }
+          comparable "$work/node.txt" >"$work/node-rest.txt"
+          comparable "$work/jit.txt" >"$work/jit-rest.txt"
+          grep -q '^flags=0x10000(runtime)$' "$work/node-rest.txt"
+          diff -u "$work/node-rest.txt" "$work/jit-rest.txt"
+          echo "REHEARSED compare: $(wc -l <"$work/jit-rest.txt") lines equal"
           rm -rf "$work"
