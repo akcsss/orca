@@ -58,9 +58,17 @@ jobs:
         env:
           JIT_BUNDLE: ${{ runner.temp }}/jit/Orca Agents.app
           TOOL: config/scripts/desktop-build/build-mac-daemon-jit-asset.mjs
+          NEWEST: Orca-1.4.322-adhoc.20261224003545${{ matrix.arch == 'arm64' && '-arm64' || '' }}-mac.zip
+          NEWEST_SHA256: ${{ matrix.arch == 'arm64' && 'f1d1f72bdc2b1bc8daf3f8fcecf874d1952a1213f2af220f5cdca485c89c1672' || 'fd4f27093543b257a3060743f4fadf94bb9c71db8d897747b71696d7cc1d728c' }}
         run: |
           set -euo pipefail
-          genuine=".build/release/Orca.app/Contents/Helpers/Orca Agents.app"
+          # v1.4.321's helper has no orca-terminal-host yet, so take the newest signed build that does.
+          mkdir -p .build/newest
+          curl -fsSL -o .build/newest.zip "https://github.com/stablyai/orca-adhoc/releases/download/v1.4.322-adhoc.20261224003545/$NEWEST"
+          echo "$NEWEST_SHA256  .build/newest.zip" | shasum -a 256 -c -
+          ditto -x -k .build/newest.zip .build/newest
+          genuine=".build/newest/Orca.app/Contents/Helpers/Orca Agents.app"
+          codesign --verify --deep --strict -R "=identifier \"com.stablyai.orca\" and anchor apple generic and certificate leaf[subject.OU] = \"$TEAM_ID\" and notarized" .build/newest/Orca.app
           node_helper="$RUNNER_TEMP/teamless/Orca Agents.app"
           mkdir -p "$RUNNER_TEMP/teamless"
           ditto "$genuine" "$node_helper"
