@@ -1,0 +1,62 @@
+name: Scratch Windows daemon commit
+
+on:
+  push:
+    branches: [nwparker/scratch-win-daemon-commit]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scratch-win-daemon-commit
+  cancel-in-progress: true
+
+jobs:
+  measure:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      ORCA_BACKGROUND_LAUNCH: '1'
+      ORCA_TELEMETRY_DISABLED: '1'
+      DO_NOT_TRACK: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/setup@v2
+        with:
+          install: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
+      - shell: bash
+        run: |
+          set -euxo pipefail
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm rebuild bun
+          pnpm run build:packages
+          R=/c/w; mkdir -p $R/app $R/gen $R/h; cp scratch/* $R/
+          ORCAD_BUN_EXECUTABLE="$PWD/node_modules/bun/bin/bun.exe" node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON config/scripts/desktop-build/build-daemon-jit-runtime.mjs --app-version 1.4.321 --out-dir "$PWD/.build/jit"
+          cp .build/jit/orca-daemon-runtime.exe $R/
+          node_modules/bun/bin/bun.exe build scratch/bench.ts --target=node --outfile 'C:\w\bench.mjs'
+          curl -sSLf -o $R/setup.exe https://github.com/stablyai/orca/releases/download/v1.4.321/orca-windows-setup.exe
+          cd $R; 7z x -y setup.exe '$PLUGINSDIR/app-64.7z' -oins >/dev/null || 7z l setup.exe | head -40
+          7z x -y "$(find ins -name '*.7z' | head -1)" -oapp >/dev/null; rm -rf ins setup.exe; ls app
+          node gen.mjs gen
+          objdump -h orca-daemon-runtime.exe || true
+      - shell: bash
+        env:
+          JIT: C:\w\orca-daemon-runtime.exe
+        run: |
+          cd /c/w; mkdir -p raw; if [ -f arms-map.txt ]; then
+          QUICK=1 MAP=1 ARMS=$(cat arms-map.txt) node bench.mjs 1 'C:\w\raw\map.jsonl' 'C:\w' | tee raw/map.txt; cat raw/map.jsonl; fi
+          if [ -f arms-quick.txt ]; then QUICK=1 ARMS=$(cat arms-quick.txt) node bench.mjs 3 'C:\w\raw\quick.jsonl' 'C:\w'; cat raw/quick.jsonl; fi
+          if [ -f arms-full.txt ]; then ARMS=$(cat arms-full.txt) node bench.mjs 6 'C:\w\raw\full.jsonl' 'C:\w'; cat raw/full.jsonl; fi
+          tasklist | grep -iE "orca" || true
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: raw-win
+          path: C:\w\raw
+          retention-days: 7
