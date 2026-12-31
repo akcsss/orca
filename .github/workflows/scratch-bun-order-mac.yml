@@ -10,7 +10,7 @@ jobs:
   fresh:
     name: fresh list
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v6
         with: { sparse-checkout: lab, persist-credentials: false }
@@ -25,6 +25,16 @@ jobs:
           mkdir -p ~/list; bash lab/ord/setup.sh $PWD/pr
           bash lab/ord/build.sh $PWD/pr /tmp/x --record-order --aot-order ~/list/fresh.order
           grep -c '^F' ~/list/fresh.order
+      - name: Rehearse the Mac steps, so setup faults stop here
+        run: |
+          set -euo pipefail
+          L=$PWD/lab/ord; R=$PWD/pr
+          node $L/corpus.mjs $R /tmp/c-test 24 99
+          bash $L/mac-builds.sh $R ~/list/fresh.order
+          bash $L/build.sh $R /tmp/x2 --aot-order ~/out/lists/pr.order --smoke
+          cmp /tmp/x2/orca-runtime /tmp/b/pr/orca-runtime
+          P=(); for v in main copy1 pr fresh copy2; do node $L/roles.mjs /tmp/b/$v/orca-runtime ~/out/try-$v /tmp/c-test $R > /dev/null; P+=($v=/tmp/b/$v/orca-runtime); done
+          node $L/starts.mjs ~/out 1 0 "${P[@]}"; ! grep -q '"error"' ~/out/starts-warm.json
       - uses: actions/upload-artifact@v7
         with: { name: fresh-list, path: ~/list, retention-days: 14 }
   mac:
@@ -43,21 +53,18 @@ jobs:
         with: { install: false, package_json_file: pr/package.json }
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with: { node-version-file: pr/package.json, package-manager-cache: false }
+      - name: Memory reader agrees with the system tools
+        run: set -o pipefail; mkdir -p ~/out; python3 -I lab/ord/reader-check.py 2>&1 | tee ~/out/reader.txt
       - name: Builds
         run: |
           set -euo pipefail
-          L=$PWD/lab/ord; R=$PWD/pr; O=$R/config/scripts/desktop-build/orca-runtime-aot.order
-          mkdir -p ~/out/lists; bash $L/setup.sh $R
+          L=$PWD/lab/ord; R=$PWD/pr; mkdir -p ~/out; bash $L/setup.sh $R
           node $L/corpus.mjs $R /tmp/c-test 24 99
-          cp $L/main.order ~/out/lists/main.order; cp $O ~/out/lists/pr.order; cp fresh/fresh.order ~/out/lists/
-          {
-          sw_vers; sysctl -n machdep.cpu.brand_string hw.memsize; git -C $R rev-parse HEAD; git -C $R status --short
-          for v in main pr fresh; do bash $L/build.sh $R /tmp/b/$v --aot-order ~/out/lists/$v.order --smoke; done
-          cp -R /tmp/b/main /tmp/b/copy1; cp -R /tmp/b/main /tmp/b/copy2
-          ls -l /tmp/b/*; shasum -a 256 ~/out/lists/* /tmp/b/*/orca-runtime*
-          } 2>&1 | tee ~/out/builds.txt
-      - name: Memory reader agrees with the system tools
-        run: set -o pipefail; python3 -I lab/ord/reader-check.py 2>&1 | tee ~/out/reader.txt
+          { sw_vers; sysctl -n machdep.cpu.brand_string hw.memsize; bash $L/mac-builds.sh $R $PWD/fresh/fresh.order; } 2>&1 | tee ~/out/builds.txt
+      - name: One discarded round, so a broken helper stops the job
+        run: |
+          set -euo pipefail
+          node lab/ord/roles.mjs /tmp/b/copy1/orca-runtime ~/out/try /tmp/c-test $PWD/pr; rm -rf ~/out/try/home
       - name: Measure
         run: |
           L=$PWD/lab/ord; red=0; V=(main copy1 pr fresh copy2)
