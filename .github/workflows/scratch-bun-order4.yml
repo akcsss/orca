@@ -32,7 +32,7 @@ jobs:
           {
           for t in main small; do R=$PWD/$t; git -C $R rev-parse HEAD; git -C $R status --short
             bash $L/build.sh $R /tmp/b/$t --smoke
-            git -C $R apply --3way $L/pr99519.patch
+            git -C $R apply $L/patch-$t.patch
             bash $L/build.sh $R /tmp/x --record-order --aot-order /tmp/v/$t.order
             bash $L/build.sh $R /tmp/b/${t}rec --aot-order /tmp/v/$t.order --smoke
           done
