@@ -57,11 +57,7 @@ jobs:
           ls -l /tmp/b/*; shasum -a 256 ~/out/lists/* /tmp/b/*/orca-runtime*
           } 2>&1 | tee ~/out/builds.txt
       - name: Memory reader agrees with the system tools
-        run: |
-          set -euo pipefail
-          sleep 60 & p=$!; sleep 1
-          { python3 -I lab/ord/macmem.py $p; ps -o rss= -p $p; footprint -p $p | grep -i 'phys_footprint\|footprint:'; } | tee ~/out/reader.txt
-          kill $p
+        run: set -o pipefail; python3 -I lab/ord/reader-check.py 2>&1 | tee ~/out/reader.txt
       - name: Measure
         run: |
           L=$PWD/lab/ord; red=0; V=(main copy1 pr fresh copy2)
