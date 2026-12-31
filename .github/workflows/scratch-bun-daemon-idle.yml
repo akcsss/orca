@@ -34,7 +34,7 @@ jobs:
           export ORCAD_BUN_EXECUTABLE="$PWD/node_modules/.bin/bun"; mkdir -p /tmp/v
           b() { node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON config/scripts/desktop-build/build-desktop-bun-aot-runtime.mjs "$@"; }
           b --record-order --aot-order /tmp/new.order
-          b --smoke --aot-order /tmp/old.order --out-dir /tmp/o/old; b --smoke --aot-order /tmp/new.order --out-dir /tmp/o/new
+          C=config/scripts/desktop-build/orca-runtime-aot.order; cp /tmp/old.order $C; b --smoke --out-dir /tmp/o/old | tee /tmp/old.log; grep -q aotOrder=on /tmp/old.log; git checkout -q -- $C; b --smoke --aot-order /tmp/new.order --out-dir /tmp/o/new
           git status --short | head; git checkout -q -f "$TRIM"; git diff --stat "$SHA" HEAD | tail -1
           pnpm install --frozen-lockfile --ignore-scripts; pnpm run build:packages
           b --record-order --aot-order /tmp/trim.order; b --smoke --aot-order /tmp/trim.order --out-dir /tmp/o/trim

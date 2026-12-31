@@ -1,4 +1,4 @@
-{ "jobs": [
+{ "try": 2, "jobs": [
   { "arch": "x64", "round": 1, "order": "node new trim old node2" },
   { "arch": "arm64", "round": 1, "order": "node new trim old node2" },
   { "arch": "x64", "round": 2, "order": "trim node2 old new node" },
