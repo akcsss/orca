@@ -1,0 +1,779 @@
+diff --git c/.github/actions/build-bun-aot-runtime-asset/action.yml w/.github/actions/build-bun-aot-runtime-asset/action.yml
+index c979b6c9e95c..3be9801c3c38 100644
+--- c/.github/actions/build-bun-aot-runtime-asset/action.yml
++++ w/.github/actions/build-bun-aot-runtime-asset/action.yml
+@@ -6,6 +6,10 @@ inputs:
+     description: Output directory for orca-runtime-<platform>-<arch>[.exe] and .sha256
+     required: false
+     default: .build/bun-aot-runtime
++  record-order:
++    description: Record this commit's start-order list to .build/orca-runtime-order instead of building (Linux only).
++    required: false
++    default: 'false'
+ 
+ runs:
+   using: composite
+@@ -138,8 +142,32 @@ runs:
+         appendFileSync(process.env.GITHUB_OUTPUT, `bun_executable=${bunExe}\n`)
+         EOF
+ 
++    - name: Record the start-order list
++      if: inputs.record-order == 'true' && steps.bun_aot.outputs.bun_executable != ''
++      shell: bash
++      env:
++        ORCAD_BUN_EXECUTABLE: ${{ steps.bun_aot.outputs.bun_executable }}
++      run: |
++        set -euo pipefail
++        mkdir -p .build/orca-runtime-order
++        pnpm run build:packages
++        node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON \
++          config/scripts/desktop-build/build-desktop-bun-aot-runtime.mjs \
++          --record-order \
++          --aot-order .build/orca-runtime-order/orca-runtime-aot.order
++
++    # A pattern, because runs without a recording job have no such artifact and a missing name is an error.
++    - name: Download this commit's start-order list
++      if: inputs.record-order != 'true' && steps.bun_aot.outputs.bun_executable != ''
++      continue-on-error: true
++      uses: actions/download-artifact@v8
++      with:
++        pattern: orca-runtime-order
++        merge-multiple: true
++        path: .build/orca-runtime-order
++
+     - name: Build and smoke-test Bun AOT desktop runtime release asset
+-      if: steps.check.outputs.available == 'true' && steps.bun_aot.outputs.bun_executable != ''
++      if: inputs.record-order != 'true' && steps.bun_aot.outputs.bun_executable != ''
+       continue-on-error: true
+       shell: bash
+       env:
+@@ -148,8 +176,18 @@ runs:
+       run: |
+         set -euo pipefail
+         pnpm run build:packages
+-        node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON \
+-          config/scripts/desktop-build/build-desktop-bun-aot-runtime.mjs \
+-          --release-asset \
+-          --smoke \
+-          --out-dir "$OUT_DIR"
++        build() {
++          node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON \
++            config/scripts/desktop-build/build-desktop-bun-aot-runtime.mjs \
++            --release-asset \
++            --smoke \
++            --out-dir "$OUT_DIR" "$@"
++        }
++        order=.build/orca-runtime-order/orca-runtime-aot.order
++        if [ -f "$order" ]; then
++          build --aot-order "$order" && exit 0
++          echo "::warning::The build with this commit's start-order list failed; using the committed list."
++        else
++          echo "::notice::No start-order list for this commit; using the committed list, which uses more memory the older it is."
++        fi
++        build
+diff --git c/.github/workflows/release-javascript.yml w/.github/workflows/release-javascript.yml
+index d6c0791463b0..3f30b98368a8 100644
+--- c/.github/workflows/release-javascript.yml
++++ w/.github/workflows/release-javascript.yml
+@@ -214,3 +214,38 @@ jobs:
+           if-no-files-found: error
+ 
+       - wait: [windows-titlebar, mobile-session]
++
++  # Beside the longer bundle job, so releases never wait for it. Only Linux can record; every platform uses the list.
++  runtime-order:
++    runs-on: ${{ inputs.runner }}
++    timeout-minutes: 4
++    continue-on-error: true
++    steps:
++      - uses: actions/checkout@v6
++        with:
++          ref: ${{ inputs.ref }}
++          persist-credentials: false
++
++      # Older refs build with their committed list.
++      - name: Check that this ref can record
++        id: source
++        run: echo "supported=$(grep -q 'record-order:' .github/actions/build-bun-aot-runtime-asset/action.yml && echo true || echo false)" >> "$GITHUB_OUTPUT"
++
++      - uses: ./.github/actions/install-node-dependencies
++        if: steps.source.outputs.supported == 'true'
++        with:
++          native-runtime: none
++          defer-workspace-build: 'true'
++
++      - uses: ./.github/actions/build-bun-aot-runtime-asset
++        if: steps.source.outputs.supported == 'true'
++        with:
++          record-order: 'true'
++
++      - uses: actions/upload-artifact@v7
++        if: steps.source.outputs.supported == 'true'
++        with:
++          name: orca-runtime-order
++          path: .build/orca-runtime-order/
++          retention-days: 7
++          if-no-files-found: error
+diff --git c/config/scripts/desktop-build/build-desktop-bun-aot-runtime.mjs w/config/scripts/desktop-build/build-desktop-bun-aot-runtime.mjs
+index 29f4ccbdab8c..1f4a814d0842 100644
+--- c/config/scripts/desktop-build/build-desktop-bun-aot-runtime.mjs
++++ w/config/scripts/desktop-build/build-desktop-bun-aot-runtime.mjs
+@@ -22,7 +22,6 @@ import {
+ } from 'node:fs'
+ import { tmpdir } from 'node:os'
+ import { join, resolve } from 'node:path'
+-import { DatabaseSync } from 'node:sqlite'
+ import { gzipSync } from 'node:zlib'
+ import { verifyNativeBinaryFormat } from '../native-build/native-binary-format.mjs'
+ import {
+@@ -31,6 +30,7 @@ import {
+ } from '../../bundled-bun-aot-runtime.cjs'
+ import { buildSqliteMacos, SQLITE_MACOS_PIN } from '../native-build/macos/build-sqlite-macos.mjs'
+ import { smokeUsageBackend } from './usage-backend-smoke.mjs'
++import { smokeWorkerHost } from './worker-host-smoke.mjs'
+ import { createScannerSmokeFixture } from './scanner-smoke-fixture.mjs'
+ import { mergePortableAotOrderFiles, supportsBunAotOrder } from './bun-aot-order-file.mjs'
+ import { runBunAotBuild } from './bun-aot-compile.mjs'
+@@ -335,121 +335,22 @@ try {
+         buildBinPath,
+         isolatedCwd,
+         cliVersion,
++        recordOrder,
+         orderEnv: orderEnv('backend'),
+         probeTimeoutMs,
+         waitForChildExit
+       })
+       const backendMs = (performance.now() - backendStart).toFixed(1)
+       const utilityStart = performance.now()
+-      const smokeJournalDb = join(isolatedCwd, 'smoke-journal.db')
+-      const smokeDb = new DatabaseSync(smokeJournalDb)
+-      try {
+-        smokeDb.exec('PRAGMA journal_mode = WAL')
+-      } finally {
+-        smokeDb.close()
+-      }
+-      await new Promise((resolveUtility, rejectUtility) => {
+-        const child = spawn(buildBinPath, ['--orca-internal-child', 'utility-worker-host-entry'], {
+-          cwd: isolatedCwd,
+-          stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+-          env: { ...process.env, ...orderEnv('utility') }
+-        })
+-        let stderr = ''
+-        let settled = false
+-        const settle = (signal, error) => {
+-          if (settled) {
+-            return
+-          }
+-          settled = true
+-          clearTimeout(timer)
+-          void waitForChildExit(child, signal).then(() => {
+-            if (error) {
+-              rejectUtility(error)
+-            } else {
+-              resolveUtility()
+-            }
+-          })
+-        }
+-        const timer = setTimeout(() => {
+-          settle(
+-            'SIGKILL',
+-            new Error(`utility-worker-host-entry smoke timed out. stderr=${stderr}`)
+-          )
+-        }, probeTimeoutMs)
+-        child.once('error', (error) => {
+-          settle('SIGKILL', new Error(`utility-worker-host-entry spawn error: ${error.message}`))
+-        })
+-        child.stderr.on('data', (chunk) => {
+-          stderr += chunk.toString('utf8')
+-        })
+-        const loadedPorts = new Set()
+-        let lastWorkerMessage = ''
+-        child.on('message', (raw) => {
+-          if (settled || !raw || typeof raw !== 'object') {
+-            return
+-          }
+-          if (raw.__orcaBackendIpc === 'child' && raw.data?.type === 'ready') {
+-            child.send({
+-              __orcaBackendIpc: 'parent',
+-              portIds: [1],
+-              data: {
+-                type: 'spawn',
+-                id: 1,
+-                name: 'orca-worktree-catalog',
+-                filename: '/nonexistent/worktree-catalog-worker-entry.js'
+-              }
+-            })
+-            child.send({
+-              __orcaBackendIpc: 'parent',
+-              portIds: [2],
+-              data: {
+-                type: 'spawn',
+-                id: 2,
+-                name: 'orca-journal-sql-reader',
+-                filename: '/nonexistent/journal-sql-reader-entry.js',
+-                workerData: {
+-                  filename: smokeJournalDb,
+-                  originalFilename: smokeJournalDb
+-                }
+-              }
+-            })
+-          } else if (raw.__orcaBackendIpc === 'port-msg' && raw.data?.type === 'loaded') {
+-            loadedPorts.add(raw.portId)
+-            if (loadedPorts.has(1) && loadedPorts.has(2)) {
+-              settle('SIGTERM')
+-            }
+-          } else if (
+-            raw.__orcaBackendIpc === 'port-msg' &&
+-            raw.data?.type === 'json-message' &&
+-            typeof raw.data.json === 'string'
+-          ) {
+-            lastWorkerMessage = raw.data.json
+-            if (raw.data.json.includes('"type":"failed"')) {
+-              settle(
+-                'SIGKILL',
+-                new Error(
+-                  `utility-worker-host-entry worker (portId=${raw.portId}) reported failure: ${raw.data.json} stderr=${stderr}`
+-                )
+-              )
+-            }
+-          } else if (
+-            raw.__orcaBackendIpc === 'port-msg' &&
+-            (raw.data?.type === 'error' || raw.data?.type === 'exit')
+-          ) {
+-            settle(
+-              'SIGKILL',
+-              new Error(
+-                `utility-worker-host-entry worker (portId=${raw.portId}) failed: ${JSON.stringify(raw.data)} lastMessage=${lastWorkerMessage} stderr=${stderr}`
+-              )
+-            )
+-          }
+-        })
+-        child.once('exit', (code) => {
+-          settle(
+-            'SIGKILL',
+-            new Error(`utility-worker-host-entry exited early (code=${code}). stderr=${stderr}`)
+-          )
+-        })
++      await smokeWorkerHost({
++        buildBinPath,
++        bunExecutable,
++        root: ROOT,
++        isolatedCwd,
++        recordOrder,
++        orderEnv: orderEnv('utility'),
++        probeTimeoutMs,
++        waitForChildExit
+       })
+       const utilityMs = (performance.now() - utilityStart).toFixed(1)
+       const scannerStart = performance.now()
+@@ -467,6 +368,20 @@ try {
+         let stderr = ''
+         let settled = false
+         let querySent = false
++        const sendRecordedRequest = () => {
++          const request = fixture.recordedRequests.shift()
++          if (request) {
++            child.send({ type: 'request', id: 2, ...request })
++            return
++          }
++          try {
++            child.send({ type: 'shutdown' })
++          } catch {
++            settle('SIGTERM')
++            return
++          }
++          settle(null)
++        }
+         const settle = (signal, error) => {
+           if (settled) {
+             return
+@@ -532,14 +447,10 @@ try {
+               )
+               return
+             }
+-            try {
+-              child.send({ type: 'shutdown' })
+-            } catch {
+-              settle('SIGTERM')
+-              return
+-            }
+-            settle(null)
+-          } else if (raw.type === 'error' && raw.id === 1) {
++            sendRecordedRequest()
++          } else if (raw.type === 'result' && raw.id === 2) {
++            sendRecordedRequest()
++          } else if (raw.type === 'error' && (raw.id === 1 || raw.id === 2)) {
+             settle(
+               'SIGKILL',
+               new Error(
+diff --git c/config/scripts/desktop-build/recorded-codex-session.mjs w/config/scripts/desktop-build/recorded-codex-session.mjs
+new file mode 100644
+index 000000000000..6a38db4c706c
+--- /dev/null
++++ w/config/scripts/desktop-build/recorded-codex-session.mjs
+@@ -0,0 +1,48 @@
++import { mkdirSync, writeFileSync } from 'node:fs'
++import { join } from 'node:path'
++
++/** One synthetic Codex session, so the order recorder also runs the Codex readers. */
++export function writeRecordedCodexSession(sessionsDir) {
++  const directory = join(sessionsDir, '2026', '01', '01')
++  mkdirSync(directory, { recursive: true })
++  const id = '00000000-0000-7000-8000-000000000000'
++  const timestamp = '2026-01-01T12:00:00.000Z'
++  const cwd = '/repo/app'
++  const usage = (turns) => ({
++    input_tokens: 17 * turns,
++    cached_input_tokens: 5 * turns,
++    output_tokens: 3 * turns,
++    total_tokens: 20 * turns
++  })
++  const turn = (number) => [
++    { type: 'event_msg', payload: { type: 'user_message', message: `reattach ${number}` } },
++    {
++      type: 'response_item',
++      payload: { type: 'function_call_output', call_id: `call-${number}`, output: 'stale cursor' }
++    },
++    {
++      type: 'response_item',
++      payload: {
++        type: 'message',
++        role: 'assistant',
++        content: [{ type: 'output_text', text: `published ${number}` }]
++      }
++    },
++    {
++      type: 'event_msg',
++      payload: {
++        type: 'token_count',
++        info: { total_token_usage: usage(number), last_token_usage: usage(1) }
++      }
++    }
++  ]
++  const rows = [
++    { type: 'session_meta', payload: { id, timestamp, cwd, cli_version: '0.98.0' } },
++    { type: 'turn_context', payload: { cwd, model: 'gpt-5.2-codex' } },
++    ...[1, 2, 3].flatMap(turn)
++  ]
++  writeFileSync(
++    join(directory, `rollout-2026-01-01T12-00-00-${id}.jsonl`),
++    `${rows.map((row) => JSON.stringify({ timestamp, ...row })).join('\n')}\n`
++  )
++}
+diff --git c/config/scripts/desktop-build/scanner-smoke-fixture.mjs w/config/scripts/desktop-build/scanner-smoke-fixture.mjs
+index d7a0bf15daff..0155304628ab 100644
+--- c/config/scripts/desktop-build/scanner-smoke-fixture.mjs
++++ w/config/scripts/desktop-build/scanner-smoke-fixture.mjs
+@@ -1,14 +1,16 @@
+ import { mkdirSync } from 'node:fs'
+-import { join } from 'node:path'
++import { basename, join } from 'node:path'
++import { writeRecordedCodexSession } from './recorded-codex-session.mjs'
+ 
+ export async function createScannerSmokeFixture(home, recordOrder) {
+   const roots = {
+     claudeProjectsDir: join(home, 'claude-projects'),
+     claudeProfileProjectsDirs: [],
+-    codexSessionsDir: join(home, 'empty-codex'),
++    codexSessionsDir: join(home, 'codex-sessions'),
+     wslHomeDirs: []
+   }
+   let expectedFiles = 0
++  const recordedRequests = []
+   if (recordOrder) {
+     // Cross the scanner's initial import threshold before profiling the first search.
+     const { writeToolHeavyCorpus } =
+@@ -19,7 +21,23 @@ export async function createScannerSmokeFixture(home, recordOrder) {
+       targetBytes: 4 * 1024 * 1024,
+       toolShare: 0.5
+     })
+-    expectedFiles = corpus.files.length
++    writeRecordedCodexSession(roots.codexSessionsDir)
++    expectedFiles = corpus.files.length + 1
++    const [filePath] = corpus.files
++    const sessionId = basename(filePath, '.jsonl')
++    recordedRequests.push(
++      { operation: 'scan', options: { ...roots, limit: 100, executionHostId: 'local' } },
++      ...['"stale session"', 'terminl reatach', 'sha256 chunk'].map((query) => ({
++        operation: 'searchSessions',
++        request: { query, limit: 5 }
++      })),
++      {
++        operation: 'titles',
++        requests: [{ agent: 'claude', sessionId, transcriptPath: filePath }]
++      },
++      { operation: 'firstPrompt', request: { agent: 'claude', filePath, sessionId } },
++      { operation: 'subagents', request: { agent: 'claude', parentFilePath: filePath } }
++    )
+   }
+   // Provider-specific environment overrides could point outside the isolated home.
+   const env = {
+@@ -36,6 +54,7 @@ export async function createScannerSmokeFixture(home, recordOrder) {
+   return {
+     roots,
+     env,
++    recordedRequests,
+     isComplete: (status) =>
+       !recordOrder ||
+       (status?.phase === 'current' &&
+diff --git c/config/scripts/desktop-build/seed-chat-journal.ts w/config/scripts/desktop-build/seed-chat-journal.ts
+new file mode 100644
+index 000000000000..e2b2f20dd2ee
+--- /dev/null
++++ w/config/scripts/desktop-build/seed-chat-journal.ts
+@@ -0,0 +1,35 @@
++// Run by Bun: writes a synthetic chat journal that the order recorder reads through the chat host.
++import {
++  makeRecord,
++  seedJournalDb
++} from '../../../src/main/ai-vault/scanners/orca-journal/session-scanner-orca-journal-seed.test-fixture'
++import {
++  JOURNAL_DOMAIN_SCHEMA_VERSION,
++  migrateJournalDomainSchema
++} from '../../../src/main/native-chat/agent-session-journal/database/journal-domain-migrations'
++import Database from '../../../src/main/sqlite/sync-database'
++
++const databasePath = process.argv[2]
++if (!databasePath) {
++  throw new Error('Usage: seed-chat-journal.ts <database>')
++}
++seedJournalDb(
++  databasePath,
++  ['chat-0', 'chat-1'].map((sessionId) => ({
++    record: makeRecord({ sessionId, provider: 'claude', workspaceId: 'workspace' }),
++    lastActivityAt: 1_775_000_000_000,
++    lastSequence: 80,
++    messages: Array.from({ length: 80 }, (_, index) => ({
++      itemId: `message-${index}`,
++      ordinal: index + 1,
++      role: index % 2 === 0 ? ('user' as const) : ('assistant' as const),
++      text: `Reattach the terminal ${index}\n\n\`\`\`ts\nconst cursor = ${index}\n\`\`\``
++    }))
++  }))
++)
++const db = new Database(databasePath)
++db.pragma('journal_mode = WAL')
++// The fixture writes the first schema without its version; this adds the newer columns and tables.
++db.pragma(`user_version = ${JOURNAL_DOMAIN_SCHEMA_VERSION}`)
++migrateJournalDomainSchema(db)
++db.close()
+diff --git c/config/scripts/desktop-build/usage-backend-smoke.mjs w/config/scripts/desktop-build/usage-backend-smoke.mjs
+index 3abcd58f2d04..1f1910246e18 100644
+--- c/config/scripts/desktop-build/usage-backend-smoke.mjs
++++ w/config/scripts/desktop-build/usage-backend-smoke.mjs
+@@ -1,11 +1,52 @@
+ import { spawn } from 'node:child_process'
+ import { mkdirSync, writeFileSync } from 'node:fs'
+ import { join } from 'node:path'
++import { writeRecordedCodexSession } from './recorded-codex-session.mjs'
++
++/** Everyday queries for the order recorder; the plain smoke only proves that a scan works. */
++const RECORDED_USAGE_CALLS = [
++  { method: 'claudeUsage:refresh', params: { force: true } },
++  { method: 'codexUsage:setEnabled', params: { enabled: true } },
++  { method: 'codexUsage:refresh', params: { force: true } },
++  ...['claudeUsage', 'codexUsage'].flatMap((usage) => [
++    ...['7d', '30d', 'all'].map((range) => ({
++      method: `${usage}:getSnapshot`,
++      params: { scope: 'all', range }
++    })),
++    ...['model', 'project'].map((kind) => ({
++      method: `${usage}:getBreakdown`,
++      params: { scope: 'all', range: 'all', kind }
++    }))
++  ])
++]
++
++/** Enough history that the saved usage cache is compressed, as it is for real histories. */
++function writeRecordedClaudeHistory(projects) {
++  for (let session = 0; session < 40; session++) {
++    const sessionId = `recorded-${session}`
++    const rows = Array.from({ length: 40 }, (_, turn) =>
++      JSON.stringify({
++        type: 'assistant',
++        sessionId,
++        timestamp: new Date(Date.now() - session * 86_400_000 - turn * 60_000).toISOString(),
++        cwd: `/repo/app-${session % 7}`,
++        requestId: `request-${session}-${turn}`,
++        message: {
++          id: `message-${session}-${turn}`,
++          model: turn % 3 === 0 ? 'claude-opus-4-6' : 'claude-sonnet-4-6',
++          usage: { input_tokens: 17, output_tokens: 3, cache_read_input_tokens: 5000 }
++        }
++      })
++    )
++    writeFileSync(join(projects, `${sessionId}.jsonl`), `${rows.join('\n')}\n`)
++  }
++}
+ 
+ export async function smokeUsageBackend({
+   buildBinPath,
+   isolatedCwd,
+   cliVersion,
++  recordOrder,
+   orderEnv,
+   probeTimeoutMs,
+   waitForChildExit
+@@ -30,6 +71,9 @@ export async function smokeUsageBackend({
+       }
+     })}\n`
+   )
++  if (recordOrder) {
++    writeRecordedCodexSession(join(home, '.codex', 'sessions'))
++  }
+   const env = { ...process.env }
+   for (const key of Object.keys(env)) {
+     if (['HOME', 'USERPROFILE', 'CLAUDE_CONFIG_DIR'].includes(key.toUpperCase())) {
+@@ -87,6 +131,15 @@ export async function smokeUsageBackend({
+       ['usage.claudeProfileDirs', []],
+       ['usage.telemetry.enabled', false]
+     ])
++    const remaining = recordOrder ? [...RECORDED_USAGE_CALLS] : []
++    const sendNextRecorded = () => {
++      const call = remaining.shift()
++      if (call) {
++        send({ id: 'recorded', ...call })
++      } else {
++        settle('SIGTERM')
++      }
++    }
+     const fail = (reason) =>
+       settle('SIGKILL', new Error(`backend-entry ${reason}. stderr=${stderr}`))
+     child.on('message', (raw) => {
+@@ -120,7 +173,7 @@ export async function smokeUsageBackend({
+       }
+       send({ ack: data.id })
+       if (!data.ok) {
+-        fail(`${data.id} failed: ${data.error?.message ?? 'unknown error'}`)
++        fail(`${stage} failed: ${data.error?.message ?? 'unknown error'}`)
+       } else if (data.id === 'enable') {
+         send({ id: 'scan', method: 'claudeUsage:refresh', params: { force: true } })
+       } else if (data.id === 'scan') {
+@@ -146,7 +199,12 @@ export async function smokeUsageBackend({
+           fail('unexpected usage totals')
+           return
+         }
+-        settle('SIGTERM')
++        if (recordOrder) {
++          writeRecordedClaudeHistory(projects)
++        }
++        sendNextRecorded()
++      } else if (data.id === 'recorded') {
++        sendNextRecorded()
+       }
+     })
+     child.once('exit', (code) => {
+diff --git c/config/scripts/desktop-build/worker-host-smoke.mjs w/config/scripts/desktop-build/worker-host-smoke.mjs
+new file mode 100644
+index 000000000000..d221d34f3f31
+--- /dev/null
++++ w/config/scripts/desktop-build/worker-host-smoke.mjs
+@@ -0,0 +1,208 @@
++import { spawn, spawnSync } from 'node:child_process'
++import { join } from 'node:path'
++import { DatabaseSync } from 'node:sqlite'
++
++/** Main sends one of these for each repository when it lists worktrees. */
++const RECORDED_CATALOG_LISTING = {
++  type: 'listing:buildDetectedGit',
++  reqId: 1,
++  repo: { id: 'repo', path: '/repo/app', displayName: 'app', addedAt: 1 },
++  settings: { workspaceDir: '/work', nestWorkspaces: true, workspaceDirHistory: [] },
++  gitWorktrees: ['/repo/app', '/work/app/one', '/elsewhere/two'].map((path, index) => ({
++    path,
++    head: 'a'.repeat(40),
++    branch: `refs/heads/branch-${index}`,
++    isBare: false,
++    isMainWorktree: index === 0
++  })),
++  metaFlagsById: {},
++  importedPaths: { kind: 'empty', cacheKey: 'repo' }
++}
++
++/** What opening and paging through a chat asks its reader. */
++const RECORDED_CHAT_READS = [
++  { kind: 'database', operation: { kind: 'records' } },
++  { kind: 'database', operation: { kind: 'sessions', after: null } },
++  ...['chat-0', 'chat-1'].flatMap((sessionId) => [
++    { kind: 'import-state', sessionId },
++    {
++      kind: 'domain-history',
++      request: { sessionId, direction: 'hydrate', limit: 50, scope: 'every-agent' }
++    },
++    {
++      kind: 'domain-history',
++      request: {
++        sessionId,
++        direction: 'before',
++        cursor: { epoch: 'epoch-1', sequence: 60 },
++        limit: 50
++      }
++    },
++    { kind: 'point', request: { sessionId, operation: { kind: 'latest-task-list' } } }
++  ])
++]
++
++function seedChatJournal({ bunExecutable, root, databasePath }) {
++  const seeded = spawnSync(
++    bunExecutable,
++    [
++      '--conditions=orca-source',
++      join(root, 'config/scripts/desktop-build/seed-chat-journal.ts'),
++      databasePath
++    ],
++    { cwd: root, encoding: 'utf8', timeout: 60_000 }
++  )
++  if (seeded.error || seeded.status !== 0) {
++    throw new Error(`Could not seed the chat journal: ${seeded.error?.message ?? seeded.stderr}`)
++  }
++}
++
++export async function smokeWorkerHost({
++  buildBinPath,
++  bunExecutable,
++  root,
++  isolatedCwd,
++  recordOrder,
++  orderEnv,
++  probeTimeoutMs,
++  waitForChildExit
++}) {
++  const smokeJournalDb = join(isolatedCwd, 'smoke-journal.db')
++  if (recordOrder) {
++    seedChatJournal({ bunExecutable, root, databasePath: smokeJournalDb })
++  } else {
++    const smokeDb = new DatabaseSync(smokeJournalDb)
++    try {
++      smokeDb.exec('PRAGMA journal_mode = WAL')
++    } finally {
++      smokeDb.close()
++    }
++  }
++  const chatReads = recordOrder ? [...RECORDED_CHAT_READS] : []
++  await new Promise((resolveUtility, rejectUtility) => {
++    const child = spawn(buildBinPath, ['--orca-internal-child', 'utility-worker-host-entry'], {
++      cwd: isolatedCwd,
++      stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
++      env: { ...process.env, ...orderEnv }
++    })
++    let stderr = ''
++    let settled = false
++    const settle = (signal, error) => {
++      if (settled) {
++        return
++      }
++      settled = true
++      clearTimeout(timer)
++      void waitForChildExit(child, signal).then(() => {
++        if (error) {
++          rejectUtility(error)
++        } else {
++          resolveUtility()
++        }
++      })
++    }
++    const timer = setTimeout(() => {
++      settle('SIGKILL', new Error(`utility-worker-host-entry smoke timed out. stderr=${stderr}`))
++    }, probeTimeoutMs)
++    child.once('error', (error) => {
++      settle('SIGKILL', new Error(`utility-worker-host-entry spawn error: ${error.message}`))
++    })
++    child.stderr.on('data', (chunk) => {
++      stderr += chunk.toString('utf8')
++    })
++    const loadedPorts = new Set()
++    const sendChatRead = () => {
++      const operation = chatReads.shift()
++      if (!operation) {
++        settle('SIGTERM')
++        return
++      }
++      child.send({
++        __orcaBackendIpc: 'port-msg',
++        portId: 2,
++        data: { type: 'post', message: { id: chatReads.length, operation } }
++      })
++    }
++    let lastWorkerMessage = ''
++    child.on('message', (raw) => {
++      if (settled || !raw || typeof raw !== 'object') {
++        return
++      }
++      if (raw.__orcaBackendIpc === 'child' && raw.data?.type === 'ready') {
++        child.send({
++          __orcaBackendIpc: 'parent',
++          portIds: [1],
++          data: {
++            type: 'spawn',
++            id: 1,
++            name: 'orca-worktree-catalog',
++            filename: '/nonexistent/worktree-catalog-worker-entry.js'
++          }
++        })
++        child.send({
++          __orcaBackendIpc: 'parent',
++          portIds: [2],
++          data: {
++            type: 'spawn',
++            id: 2,
++            name: 'orca-journal-sql-reader',
++            filename: '/nonexistent/journal-sql-reader-entry.js',
++            workerData: {
++              filename: smokeJournalDb,
++              originalFilename: smokeJournalDb
++            }
++          }
++        })
++      } else if (raw.__orcaBackendIpc === 'port-msg' && raw.data?.type === 'loaded') {
++        loadedPorts.add(raw.portId)
++        if (loadedPorts.has(1) && loadedPorts.has(2)) {
++          if (recordOrder) {
++            child.send({
++              __orcaBackendIpc: 'port-msg',
++              portId: 1,
++              data: { type: 'post', message: RECORDED_CATALOG_LISTING }
++            })
++          }
++          sendChatRead()
++        }
++      } else if (
++        raw.__orcaBackendIpc === 'port-msg' &&
++        raw.data?.type === 'json-message' &&
++        typeof raw.data.json === 'string'
++      ) {
++        lastWorkerMessage = raw.data.json
++        if (raw.data.json.includes('"type":"failed"')) {
++          settle(
++            'SIGKILL',
++            new Error(
++              `utility-worker-host-entry worker (portId=${raw.portId}) reported failure: ${raw.data.json} stderr=${stderr}`
++            )
++          )
++        } else if (
++          recordOrder &&
++          raw.portId === 2 &&
++          !raw.data.more &&
++          !raw.data.json.includes('"type":"ready"')
++        ) {
++          sendChatRead()
++        }
++      } else if (
++        raw.__orcaBackendIpc === 'port-msg' &&
++        (raw.data?.type === 'error' || raw.data?.type === 'exit')
++      ) {
++        settle(
++          'SIGKILL',
++          new Error(
++            `utility-worker-host-entry worker (portId=${raw.portId}) failed: ${JSON.stringify(raw.data)} lastMessage=${lastWorkerMessage} stderr=${stderr}`
++          )
++        )
++      }
++    })
++    child.once('exit', (code) => {
++      settle(
++        'SIGKILL',
++        new Error(`utility-worker-host-entry exited early (code=${code}). stderr=${stderr}`)
++      )
++    })
++  })
++}

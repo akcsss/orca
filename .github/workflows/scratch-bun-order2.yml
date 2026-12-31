@@ -1,0 +1,54 @@
+# SCRATCH, never merged: the PR's own recorder against the first run's lists
+name: scratch bun order pr
+on:
+  push:
+    branches: [nwparker/scratch-bun-daemon-linux]
+    paths: [lab/ord/run2.json]
+permissions: { contents: read }
+env: { ORCA_BACKGROUND_LAUNCH: '1', ORCA_TELEMETRY_DISABLED: '1', DO_NOT_TRACK: '1', MAIN: 9de3ef9ac7cd1f0f453d4e790f5fef458ad2dd21 }
+jobs:
+  linux:
+    strategy: { fail-fast: false, matrix: { arch: [x64, arm64] } }
+    name: order pr ${{ matrix.arch }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v6
+        with: { sparse-checkout: lab, persist-credentials: false }
+      - uses: actions/checkout@v6
+        with: { path: src, ref: '${{ env.MAIN }}', persist-credentials: false }
+      - uses: pnpm/setup@703c52620218391530e48b9e8870d5c0082e1b9b # v2
+        with: { install: false, package_json_file: src/package.json }
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with: { node-version-file: src/package.json, package-manager-cache: false }
+      - name: Lists and builds
+        run: |
+          set -euo pipefail
+          L=$PWD/lab/ord; R=$PWD/src; mkdir -p /tmp/v ~/out; bash $L/setup.sh $R
+          node $L/corpus.mjs $R /tmp/c-train 4 11; node $L/corpus.mjs $R /tmp/c-test 24 99
+          {
+          bash $L/lists.sh $R src /tmp/c-train
+          bash $L/build.sh $R /tmp/b/committed; for v in fresh work; do bash $L/build.sh $R /tmp/b/$v --aot-order /tmp/v/src-$v.order; done
+          git -C $R apply $L/pr.patch
+          bash $L/keep.sh $R; mkdir -p /tmp/v/raw-pr; cd $R; s=$(date +%s%N)
+          ORCAD_BUN_EXECUTABLE=$R/node_modules/bun/bin/bun.exe KEEP=/tmp/v/raw-pr/r node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON config/scripts/desktop-build/build-lab.mjs --record-order --aot-order /tmp/v/src-pr.order; echo "record wall $(( ($(date +%s%N)-s)/1000000 )) ms: pr"
+          rm config/scripts/desktop-build/build-lab.mjs; cd - > /dev/null
+          node $L/merge.mjs $R /tmp/v/src-daemonlast.order strip /tmp/v/raw-pr/r.{scanner,backend,utility,daemon,relay,cli}.order
+          for v in pr daemonlast; do bash $L/build.sh $R /tmp/b/$v --aot-order /tmp/v/src-$v.order --smoke; done
+          node $L/hot.mjs /tmp/b/*/orca-runtime
+          } 2>&1 | tee ~/out/builds.txt
+          mkdir ~/out/lists; cp /tmp/v/*.order ~/out/lists/
+      - name: Measure
+        run: |
+          L=$PWD/lab/ord; red=0; V=(committed fresh work pr daemonlast)
+          for r in 0 1 2 3 4; do for i in 0 1 2 3 4; do v=${V[$(( (i+r)%5 ))]}; o=~/out/m-src-$v-$r
+            sync; sudo sh -c 'echo 3 > /proc/sys/vm/drop_caches'
+            node $L/roles.mjs /tmp/b/$v/orca-runtime $o /tmp/c-test $PWD/src > /dev/null || red=1; rm -rf $o/home
+          done; done
+          python3 -I $L/judge.py ~/out | tee ~/out/judged.txt
+          P=(); for v in "${V[@]}"; do P+=($v=/tmp/b/$v/orca-runtime); cat /tmp/b/$v/orca-runtime > /dev/null; done
+          { node $L/starts.mjs ~/out 15 0 "${P[@]}" && node $L/starts.mjs ~/out 5 1 "${P[@]}"; } | tee ~/out/starts.txt || red=1
+          rm -rf ~/out/starthome; exit $red
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: { name: 'order-pr-${{ matrix.arch }}', path: ~/out, retention-days: 14 }
