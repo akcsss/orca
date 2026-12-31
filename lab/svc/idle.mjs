@@ -86,7 +86,7 @@ const more = async (want) => { while ((await d.tabs().count()) < want) await d.n
 d.profile(); d.policy(ARM === 'node' ? 'node' : 'bun')
 d.sh('rm -f /tmp/m[a-z0-9]*; sync; echo 3 | sudo tee /proc/sys/vm/drop_caches >/dev/null', false)
 const right = () => d.wantArm(ARM === 'node' ? 'node' : 'bun')
-await step('first start', async (n) => { await usable(); n.daemon = right() }, F)
+await step('first start', async (n) => { await usable(); n.daemon = await d.until('the right daemon', right, 5000) }, F)
 // A restart, so idle means a service that did nothing yet.
 await step('memory idle, 5 terminals', async (n) => {
   await d.quit(); d.stopDaemon(); await usable(); await d.clear(); await d.openProject()

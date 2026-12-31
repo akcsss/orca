@@ -1,8 +1,1 @@
-{ "try": 2, "jobs": [
-  { "arch": "x64", "round": 1, "order": "node new trim old node2" },
-  { "arch": "arm64", "round": 1, "order": "node new trim old node2" },
-  { "arch": "x64", "round": 2, "order": "trim node2 old new node" },
-  { "arch": "arm64", "round": 2, "order": "trim node2 old new node" },
-  { "arch": "x64", "round": 3, "order": "old node new node2 trim" },
-  { "arch": "arm64", "round": 3, "order": "old node new node2 trim" }
-] }
+{ "try": 3, "why": "arm64 2 again, whole: the check met the Node daemon while it was forking; same programs", "jobs": [ { "arch": "arm64", "round": 2, "order": "trim node2 old new node" } ] }
