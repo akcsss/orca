@@ -58,14 +58,19 @@ function memory(r) {
   }
   return o
 }
-const cached = () => win ? null : JSON.parse(execFileSync('python3', ['-I', join(import.meta.dirname, 'cached.py'), exe]).toString())
+const cached = () => win || process.platform === 'darwin' ? null : JSON.parse(execFileSync('python3', ['-I', join(import.meta.dirname, 'cached.py'), exe]).toString())
 function winSnap() {
   const ids = Object.values(role).map((r) => r.child.pid).join(',')
   const text = execFileSync('powershell', ['-NoProfile', '-Command', `$i=@(${ids}); Get-CimInstance Win32_PerfRawData_PerfProc_Process | ? { $i -contains $_.IDProcess } | select IDProcess,WorkingSet,WorkingSetPrivate,PrivateBytes | ConvertTo-Json`]).toString()
   const rows = JSON.parse(text)
   return Object.fromEntries(Object.entries(role).map(([k, r]) => { const x = rows.find((y) => y.IDProcess === r.child.pid); return [k, { rss: x.WorkingSet / 2 ** 20, own: x.WorkingSetPrivate / 2 ** 20, pss: 0, code: (x.WorkingSet - x.WorkingSetPrivate) / 2 ** 20, codePss: 0, commit: x.PrivateBytes / 2 ** 20 }] }))
 }
-const snap = () => win ? winSnap() : Object.fromEntries(Object.entries(role).map(([k, r]) => [k, memory(r)]))
+function macSnap() {
+  const all = JSON.parse(execFileSync('python3', ['-I', join(import.meta.dirname, 'macmem.py'), ...Object.values(role).map((r) => String(r.child.pid))]).toString())
+  return Object.fromEntries(Object.entries(role).map(([k, r]) => [k, all[r.child.pid]]))
+}
+const mac = process.platform === 'darwin'
+const snap = () => mac ? macSnap() : win ? winSnap() : Object.fromEntries(Object.entries(role).map(([k, r]) => [k, memory(r)]))
 const res = { exe, cachedBefore: cached() }
 try {
   const backend = start('backend', 'backend-entry', {
