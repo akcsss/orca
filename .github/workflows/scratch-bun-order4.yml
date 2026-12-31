@@ -1,0 +1,56 @@
+# SCRATCH, never merged: desktop memory of main against #98986
+name: scratch smaller runtime memory
+on:
+  push:
+    branches: [nwparker/scratch-bun-daemon-linux]
+    paths: [lab/ord/run4.json]
+permissions: { contents: read }
+env: { ORCA_BACKGROUND_LAUNCH: '1', ORCA_TELEMETRY_DISABLED: '1', DO_NOT_TRACK: '1' }
+jobs:
+  linux:
+    strategy: { fail-fast: false, matrix: { arch: [x64, arm64] } }
+    name: smaller ${{ matrix.arch }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v6
+        with: { sparse-checkout: lab, persist-credentials: false }
+      - uses: actions/checkout@v6
+        with: { path: main, ref: d12fb815255c876fa7cfd88ef8ab523a24f176bf, persist-credentials: false }
+      - uses: actions/checkout@v6
+        with: { path: small, ref: 51888703a957953089a97b66208f18817a7cde56, persist-credentials: false }
+      - uses: pnpm/setup@703c52620218391530e48b9e8870d5c0082e1b9b # v2
+        with: { install: false, package_json_file: main/package.json }
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with: { node-version-file: main/package.json, package-manager-cache: false }
+      - name: Builds
+        run: |
+          set -euo pipefail
+          L=$PWD/lab/ord; mkdir -p /tmp/v ~/out/lists
+          for t in main small; do bash $L/setup.sh $PWD/$t; done
+          node $L/corpus.mjs $PWD/main /tmp/c-test 24 99
+          {
+          for t in main small; do R=$PWD/$t; git -C $R rev-parse HEAD; git -C $R status --short
+            bash $L/build.sh $R /tmp/b/$t --smoke
+            git -C $R apply --3way $L/pr99519.patch
+            bash $L/build.sh $R /tmp/x --record-order --aot-order /tmp/v/$t.order
+            bash $L/build.sh $R /tmp/b/${t}rec --aot-order /tmp/v/$t.order --smoke
+          done
+          cp -r /tmp/b/main /tmp/b/maincopy
+          sha256sum /tmp/b/*/orca-runtime; node $L/hot.mjs /tmp/b/*/orca-runtime
+          } 2>&1 | tee ~/out/builds.txt
+          cp /tmp/v/*.order ~/out/lists/
+      - name: Measure
+        run: |
+          L=$PWD/lab/ord; red=0; V=(main small mainrec smallrec maincopy)
+          for r in 0 1 2 3 4; do for i in 0 1 2 3 4; do v=${V[$(( (i+r)%5 ))]}; o=~/out/m-src-$v-$r
+            sync; sudo sh -c 'echo 3 > /proc/sys/vm/drop_caches'
+            node $L/roles.mjs /tmp/b/$v/orca-runtime $o /tmp/c-test $PWD/main > /dev/null || red=1; rm -rf $o/home
+          done; done
+          sync; sudo sh -c 'echo 3 > /proc/sys/vm/drop_caches'
+          P=(); for v in "${V[@]}"; do P+=($v=/tmp/b/$v/orca-runtime); cat /tmp/b/$v/orca-runtime > /dev/null; done
+          node $L/starts.mjs ~/out 30 0 "${P[@]}" | tee ~/out/starts.txt || red=1
+          rm -rf ~/out/starthome; exit $red
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: { name: 'smaller-${{ matrix.arch }}', path: ~/out, retention-days: 14 }
