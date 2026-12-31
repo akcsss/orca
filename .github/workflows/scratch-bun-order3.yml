@@ -1,0 +1,38 @@
+# SCRATCH, never merged: warm start of the start-order lists with equal page cache state
+name: scratch bun order start
+on:
+  push:
+    branches: [nwparker/scratch-bun-daemon-linux]
+    paths: [lab/ord/run3.json]
+permissions: { contents: read }
+env: { ORCA_BACKGROUND_LAUNCH: '1', ORCA_TELEMETRY_DISABLED: '1', DO_NOT_TRACK: '1', MAIN: 9de3ef9ac7cd1f0f453d4e790f5fef458ad2dd21 }
+jobs:
+  linux:
+    strategy: { fail-fast: false, matrix: { arch: [x64, arm64] } }
+    name: order start ${{ matrix.arch }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+        with: { sparse-checkout: lab, persist-credentials: false }
+      - uses: actions/checkout@v6
+        with: { path: src, ref: '${{ env.MAIN }}', persist-credentials: false }
+      - uses: pnpm/setup@703c52620218391530e48b9e8870d5c0082e1b9b # v2
+        with: { install: false, package_json_file: src/package.json }
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with: { node-version-file: src/package.json, package-manager-cache: false }
+      - run: |
+          set -euo pipefail
+          L=$PWD/lab/ord; R=$PWD/src; mkdir -p ~/out/fair ~/out/swapped; bash $L/setup.sh $R
+          bash $L/build.sh $R /tmp/b/committed; for v in pr daemonlast; do bash $L/build.sh $R /tmp/b/$v --aot-order $L/$v.order; done
+          node $L/corpus.mjs $R /tmp/c-train 4 11
+          P=(); for v in committed pr daemonlast; do P+=($v=/tmp/b/$v/orca-runtime); done
+          for part in fair swapped fair2; do mkdir -p ~/out/$part
+            sync; sudo sh -c 'echo 3 > /proc/sys/vm/drop_caches'
+            if [ $part = swapped ]; then node $L/roles.mjs /tmp/b/committed/orca-runtime /tmp/warmup /tmp/c-train $R > /dev/null; fi
+            for v in committed pr daemonlast; do cat /tmp/b/$v/orca-runtime > /dev/null; done
+            echo "== $part"; node $L/starts.mjs ~/out/$part 30 0 "${P[@]}"; rm -rf ~/out/$part/starthome
+          done 2>&1 | tee ~/out/starts.txt
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: { name: 'order-start-${{ matrix.arch }}', path: ~/out, retention-days: 14 }

@@ -9,3 +9,10 @@ Recorded on corpus seed 11 (4 MB). Measured on corpus seed 99 (24 MB), so no bui
 - Cost: wall time of the recording step and of one build.
 - Windows (x64, one job): same driver with the list recorded on Linux x64; working set, private working set and commit. Reported, not judged.
 - Missing or failed rounds are reported and count against the list.
+
+## Start retest (run 3), written before it ran
+
+Run 2's `pr` list missed the 5% warm start limit on both chips. It was also the only file whose last use before the test was a cold run, so its page cache was filled piece by piece.
+- Fair: page cache dropped, then each file read whole, 30 rounds. This decides the 5% limit for `pr`.
+- Swapped: page cache dropped, `committed` started cold, then every file read whole. If the cause is the cache state, `committed` is now the slow one.
+- If `pr` is still more than 5% slower in the fair part, it fails and is not proposed.
