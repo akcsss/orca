@@ -1,1 +1,1 @@
-{ "trial": "1", "caps": "700 600 520", "jobs": [ { "arch": "x64", "round": 1, "order": "node bun" } ] }
+{ "trial": "1", "caps": "700 550 400", "jobs": [ { "arch": "x64", "round": 2, "order": "bun node" }, { "arch": "arm64", "round": 1, "order": "node bun" } ] }

@@ -43,37 +43,43 @@ const use = async (n) => {
 }
 const fresh = () => ({ first: [], next: [], terminal: [] })
 const cycles = async (n, before) => { Object.assign(n, fresh()); for (let i = 0; i < CYCLES; i++) { await before(n, i); await use(n) } must([...n.first, ...n.next].every((v) => v > 0), 'a key was never drawn'); right() }
+const five = async () => {
+  await d.start(); await d.openProject.quick(); await d.until('a prompt', async () => /\$/.test(await d.screen()), 90000, 20)
+  await d.clear(); await d.openProject(); while ((await d.tabs().count()) < 5) await d.newTerminal(500)
+  await d.pick(0); await d.until('daemon', right, 8000)
+}
 d.profile(); d.policy(ARM)
 if (fs.existsSync('/tmp/corpus')) d.sh(`cp -r /tmp/corpus/.claude /tmp/corpus/.codex ${process.env.LABHOME}/`)
 d.sh('rm -f /tmp/m[a-z0-9]*; sync; echo 3 | sudo tee /proc/sys/vm/drop_caches >/dev/null', false)
 root(`echo max > ${U}/memory.max`)
 await step('start, 5 terminals', async (n) => {
   await d.start(); await d.openProject.quick(); await d.until('a prompt', async () => /\$/.test(await d.screen()), 90000, 20); await d.until('daemon', right, 8000)
-  await d.quit(); d.stopDaemon(); await d.start(); await d.openProject.quick(); await d.until('a prompt', async () => /\$/.test(await d.screen()), 90000, 20)
-  await d.clear(); await d.openProject(); while ((await d.tabs().count()) < 5) await d.newTerminal(500)
-  await d.pick(0); n.daemon = await d.until('daemon', right, 8000)
+  await d.quit(); d.stopDaemon(); await five(); n.daemon = await d.until('daemon', right, 8000)
   n.groups = { app: cg(d.app.child.pid), daemon: cg(n.daemon.pid) }
   must(n.groups.app.startsWith(U) && n.groups.daemon.startsWith(U), `outside the group ${JSON.stringify(n.groups)}`)
 }, F)
 await step('rest', async (n) => { await sleep(TRIAL ? 60000 : 390000); Object.assign(n, read()) }, F)
 await step('use, enough memory', (n) => cycles(n, () => sleep(TRIAL ? 1000 : 5000)))
-// Everything the kernel can take from the terminal service alone, then use it: the price by itself.
-await step('service squeezed', (n) => cycles(n, async (n) => {
-  const p = right().pid, h = d.daemon().hosts.map((x) => x.pid), gs = [...new Set([p, ...h].map(cg))]
-  const r = gs.map((g) => root(`echo 2G > ${g}/memory.reclaim`).err.slice(-60)); await sleep(1500)
-  ;(n.left ??= []).push(read().service); n.reclaim = r; n.gs = gs
-}))
-await step('everything squeezed', (n) => cycles(n, async (n) => { n.reclaim = root(`echo 4G > ${U}/memory.reclaim`).err.slice(-60); await sleep(1500); const r = read(); (n.left ??= []).push({ service: r.service, all: r.all, group: r.group }) }))
 for (const cap of CAPS) await step(`cap ${cap}`, async (n) => {
   root(`echo ${cap}M > ${U}/memory.max`)
   try { await sleep(TRIAL ? 15000 : 60000); n.start = read(); await cycles(n, () => sleep(TRIAL ? 2000 : 10000)); n.end = read(); n.oom = root(`cat ${U}/memory.events`).out.replaceAll('\n', ' ') } finally { root(`echo max > ${U}/memory.max`) }
 })
+// Everything the kernel can take from the terminal service alone, then use it: the price by itself.
+await step('service squeezed', (n) => cycles(n, async (n) => {
+  const ids = [right().pid, ...d.daemon().hosts.map((x) => x.pid)]
+  n.asked = root(`python3 -I ${d.HERE}/pageout.py ${ids.join(' ')}`).out; await sleep(1500)
+  ;(n.left ??= []).push(read().service)
+}))
+await step('everything squeezed', (n) => cycles(n, async (n) => { n.reclaim = root(`echo 4G > ${U}/memory.reclaim`).err.slice(-60); await sleep(1500); const r = read(); (n.left ??= []).push({ service: r.service, all: r.all, group: r.group }) }))
+await step('still the right daemon', async (n) => { n.daemon = right(); n.markers = d.markers(); must(!n.markers, n.markers) })
+// A new session, so nothing is still in swap from above.
+await step('second session', async (n) => { await d.quit(); d.stopDaemon(); await five(); n.daemon = right(); await sleep(TRIAL ? 30000 : 120000); Object.assign(n, read()) }, F)
 // The app's own calls, as its Usage and History pages make them; the helpers stop again when unused.
 await step('helpers running', async (n) => {
   const go = () => d.api(`Promise.allSettled([window.api.claudeUsage.setEnabled({ enabled: true }).then(() => window.api.claudeUsage.refresh({ force: true })), window.api.codexUsage.setEnabled({ enabled: true }).then(() => window.api.codexUsage.refresh({ force: true })), window.api.aiVault.listSessions({ limit: 200, force: true })]).then((r) => r.map((x) => x.status + ' ' + (x.reason?.message ?? JSON.stringify(x.value ?? null).slice(0, 160))))`)
   n.calls = await go(); await sleep(20000); await go(); await sleep(40000); Object.assign(n, read())
   must(n.runs.filter((r) => /^orca-runtime (?!daemon)/.test(r)).length >= 2, `helpers: ${n.runs}`)
 })
-await step('helpers gone', async (n) => { await sleep(TRIAL ? 400000 : 400000); Object.assign(n, read()) })
-await step('still the right daemon', async (n) => { n.daemon = right(); n.markers = d.markers(); must(!n.markers, n.markers) })
+await step('helpers, 7 minutes later', async (n) => { await sleep(TRIAL ? 20000 : 400000); Object.assign(n, read()) })
+await step('still the right daemon, second session', async (n) => { n.daemon = right(); n.markers = d.markers(); must(!n.markers, n.markers) })
 await d.quit(); d.stopDaemon(); process.exit(0)
