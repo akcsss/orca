@@ -31,9 +31,9 @@ jobs:
           done
           mkdir -p o; burn() { for i in $(seq $1); do (while :; do :; done) & B+=($!); done; }
           run() { # version, parallel, seconds
-            n=0; f=0; : > fails; : > again; end=$((SECONDS+$3))
+            n=0; f=0; rm -rf o; mkdir o; : > fails; : > again; end=$((SECONDS+$3))
             while [ $SECONDS -lt $end ]; do ps=(); for i in $(seq $2); do ./bin/$1.exe late --test-threads=1 > o/r$i 2>&1 & ps+=($!); ./bin/$1.exe post_skips --test-threads=1 > o/s$i 2>&1 & ps+=($!); done
-              for p in "${ps[@]}"; do n=$((n+1)); wait $p || f=$((f+1)); done; cat o/* | grep -A3 'panicked at' >> fails || true; cat o/* | grep -h 'no late report from' >> again || true; done
+              for q in "${ps[@]}"; do n=$((n+1)); wait $q || f=$((f+1)); done; cat o/* | grep -A3 'panicked at' >> fails || true; cat o/* | grep -h 'no late report from' >> again || true; done
             echo "== $1, $2 at once x2, burners ${#B[@]}: runs $n, failed $f, repeated $(wc -l < again)"; grep -v 'RUST_BACKTRACE\|^--\|panicked at' fails | sort | uniq -c | sort -rn | head -12 || true; grep -o 'panicked at [^ ]*' fails | sort | uniq -c || true; sort again | uniq -c; }
           B=(); burn 32
           for p in 4 24; do run old $p 200; run new $p 200; done
