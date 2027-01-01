@@ -363,7 +363,7 @@ fn post_does_not_start_after_limit_during_late_report() {
 /// Cuts a held-open payload off and returns the late report the listener got.
 fn late_report(source: &str, envs: &[(&str, &str)]) -> String {
     // The helper has 200 ms to connect and write; a loaded CI runner can use that up before the first byte.
-    for _ in 0..3 {
+    for attempt in 1..=3 {
         let server = spawn_listener(Some(1), Duration::from_secs(2), no_delay);
         let mut cmd = hook_cmd(&["post", source, "700"], envs);
         cmd.env("ORCA_AGENT_HOOK_PORT", &server.port);
@@ -373,6 +373,8 @@ fn late_report(source: &str, envs: &[(&str, &str)]) -> String {
         assert!(run.elapsed < Duration::from_secs(4), "bounded cutoff stalled for {:?}", run.elapsed);
         let req = server.join().concat();
         if !req.is_empty() { return req; }
+        // Not eprintln!: the harness hides that for a test that passes.
+        let _ = writeln!(io::stderr(), "hook_cli: no late report from {source} in attempt {attempt} of 3");
     }
     panic!("no late report arrived in three runs");
 }
