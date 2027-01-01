@@ -1,0 +1,93 @@
+name: Trial 814 823
+
+on:
+  push:
+    branches: [clean-trial-814-823-b]
+
+permissions:
+  contents: read
+
+jobs:
+  workerd:
+    name: workerd ${{ matrix.round }} busy=${{ matrix.busy }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        round: [1, 2, 3]
+        busy: [0, 2]
+    defaults:
+      run:
+        working-directory: cloud
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-pnpm
+        with:
+          package-json-file: cloud/package.json
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build:libs
+      - name: Spin two processes per core when busy=2
+        run: |
+          for i in $(seq 1 $(( $(nproc) * ${{ matrix.busy }} ))); do nohup sh -c 'while :; do :; done' >/dev/null 2>&1 & done
+      - run: pnpm --filter @orca-cloud/relay-edge test:slots
+        timeout-minutes: 5
+      - run: pnpm --filter @orca-cloud/relay-edge test:mvp-object
+        timeout-minutes: 5
+      - run: pnpm --filter @orca-cloud/relay-edge test:ingress-e2e
+        timeout-minutes: 5
+      - run: pnpm --filter @orca-cloud/relay-edge test:g1-local
+        timeout-minutes: 5
+      - name: Nothing of the suites is left
+        if: always()
+        run: |
+          ps -eo pid,args | grep -E '[w]rangler|[w]orkerd' | grep -v 'grep' && exit 1 || echo none
+
+  platform:
+    name: platform ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            files: >-
+              src/main/codex/history/shared-store/codex-thread-writer-locks.test.ts
+              src/main/filesystem/open-file-check.test.ts
+              src/main/managed-server/install/remote-install-lock-holder-commands.test.ts
+              src/main/providers/shell-launch/windows/shell-fallback-chain.test.ts
+              src/main/pty/shell-startup/omp-shell-wrapper.test.ts
+          - os: macos-15
+            files: >-
+              src/main/agent-hooks/installation/scripts/hook-token-argv-isolation.test.ts
+              src/main/browser/network/tunnels/darwin-socket-owner-helper.test.ts
+              src/main/filesystem/open-file-check.test.ts
+              src/main/provider-process/provider-exec-tree-teardown.integration.test.ts
+              src/main/runtime/agent-session/ownership/agent-session-process-identity-probe.test.ts
+              src/main/updater/serve-update-handoff.test.ts
+              src/main/workspaces/removal/execution/dead-worktree-removal.test.ts
+    env:
+      ORCA_BACKGROUND_LAUNCH: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install-node-dependencies
+        with:
+          native-runtime: node
+      - name: All files in one run, twice
+        shell: bash
+        run: |
+          for round in 1 2; do
+            start=$SECONDS
+            node node_modules/vitest/vitest.mjs run --config config/vitest.config.ts ${{ matrix.files }} || code=1
+            echo "TIME round $round $((SECONDS - start))s"
+          done
+          exit "${code:-0}"
