@@ -1,0 +1,72 @@
+name: Trial 814 mac
+
+on:
+  push:
+    branches: [clean-trial-814-mac]
+
+permissions:
+  contents: read
+
+env:
+  WRANGLER_SEND_METRICS: 'false'
+
+jobs:
+  mac:
+    name: stop on macOS
+    runs-on: macos-15
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: cloud
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-pnpm
+        with:
+          package-json-file: cloud/package.json
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build:libs
+      - name: Two suites pass, two are interrupted, a bystander stays
+        working-directory: cloud/apps/relay-edge
+        shell: bash
+        run: |
+          set +e
+          by="$RUNNER_TEMP/by"; mkdir -p "$by"
+          echo "export default { fetch: () => new Response('bystander') }" > "$by/w.js"
+          tools="$PWD/node_modules/.bin"
+          list() { ps -axo pid=,pgid=,args= | grep -E '[w]rangler|[w]orkerd'; }
+          # Job control gives the bystander its own process group.
+          set -m
+          (cd "$by" && exec "$tools/wrangler" dev w.js --port 8999 --ip 127.0.0.1 --compatibility-date 2026-11-01 >"$by/log" 2>&1) &
+          set +m
+          for i in $(seq 1 120); do curl -s 127.0.0.1:8999 >/dev/null && break; sleep 0.5; done
+          before=$(list | awk '{print $1}' | sort); bad=0
+          echo "bystander processes: $(echo $before)"
+          [ -n "$before" ] || bad=1
+          check() {
+            sleep 3
+            left=$(comm -13 <(echo "$before") <(list | awk '{print $1}' | sort) | xargs)
+            answer=$(curl -s -m 5 127.0.0.1:8999)
+            echo "RESULT $1 rc=$2 want=$3 during=$4 left=[$left] bystander=$answer devvars=$(ls .dev.vars 2>/dev/null)"
+            [ "$2" = "$3" ] && [ -z "$left" ] && [ "$answer" = bystander ] || bad=1
+          }
+          for t in mvp-object ingress-e2e; do
+            "$tools/tsx" "test/$t.ts" > "$RUNNER_TEMP/out" 2>&1; rc=$?
+            grep passed "$RUNNER_TEMP/out" || tail -40 "$RUNNER_TEMP/out"
+            check "$t ok" $rc 0 -
+          done
+          for pair in "slots-workerd INT 130" "ingress-e2e TERM 143"; do
+            set -- $pair
+            # A background job of a script ignores SIGINT unless it has its own group.
+            set -m; "$tools/tsx" "test/$1.ts" > "$RUNNER_TEMP/out" 2>&1 & p=$!; set +m
+            sleep 14
+            during=$(comm -13 <(echo "$before") <(list | awk '{print $1}' | sort) | wc -l | tr -d ' ')
+            [ "$during" -gt 0 ] || bad=1
+            kill -"$2" $p; wait $p; check "$1 $2" $? "$3" "$during"
+          done
+          exit $bad
