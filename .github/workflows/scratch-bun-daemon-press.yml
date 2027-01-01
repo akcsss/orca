@@ -1,0 +1,63 @@
+# SCRATCH, never merged: lab/svc/RULE-press.md
+name: scratch bun daemon press
+on:
+  push:
+    branches: [nwparker/scratch-bun-daemon-linux]
+    paths: [lab/svc/press.json]
+permissions: { contents: read }
+env: { ORCA_BACKGROUND_LAUNCH: '1', ORCA_TELEMETRY_DISABLED: '1', DO_NOT_TRACK: '1', V: 1.4.330-hourly.202701010731, GH_TOKEN: '${{ github.token }}' }
+jobs:
+  plan:
+    runs-on: ubuntu-slim
+    outputs: { j: '${{ steps.m.outputs.j }}' }
+    steps:
+      - uses: actions/checkout@v6
+        with: { sparse-checkout: lab, persist-credentials: false }
+      - id: m
+        run: echo "j=$(jq -c . lab/svc/press.json)" >> "$GITHUB_OUTPUT"
+  press:
+    needs: [plan]
+    strategy: { fail-fast: false, max-parallel: 6, matrix: { job: '${{ fromJSON(needs.plan.outputs.j).jobs }}' } }
+    name: press ${{ matrix.job.arch }} ${{ matrix.job.round }}
+    runs-on: ${{ matrix.job.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 240
+    env: { ARCH: '${{ matrix.job.arch }}', ORDER: '${{ matrix.job.order }}', TRIAL: '${{ fromJSON(needs.plan.outputs.j).trial }}', CAPS: '${{ fromJSON(needs.plan.outputs.j).caps }}' }
+    steps:
+      - uses: actions/checkout@v6
+        with: { sparse-checkout: lab, persist-credentials: false }
+      - name: Prepare
+        run: |
+          set -euo pipefail
+          D=$([ $ARCH = arm64 ] && echo arm64 || echo amd64); mkdir -p ~/out ~/pkg
+          gh release download v$V -R stablyai/orca-hourly -p "orca-ide_${V}_$D.deb" -D ~/pkg
+          sudo apt-get update -qq; sudo apt-get install -y -qq xvfb openbox ~/pkg/orca-ide_${V}_$D.deb > ~/out/apt.log 2>&1
+          B=/opt/Orca/resources/runtime/bun-aot
+          { sha256sum ~/pkg/* $B/orca-runtime; ls -l $B; du -sm /opt/Orca; lscpu; free -m; uname -r; swapon --show; cat /proc/sys/vm/swappiness; } | tee ~/out/host.txt
+          echo '127.0.0.1 raw.githubusercontent.com' | sudo tee -a /etc/hosts; sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo loginctl enable-linger runner; sleep 3
+          (cd lab/svc; npm init -y >/dev/null; npm install --no-audit --no-fund --silent playwright-core@1.64.1)
+          (Xvfb :99 -screen 0 1600x1000x24 >/dev/null 2>&1 &); sleep 2; (DISPLAY=:99 openbox >/dev/null 2>&1 &)
+      - name: Sizes
+        if: matrix.job.round == 1
+        run: |
+          set -euo pipefail
+          mkdir -p ~/img && cd ~/img; A=$([ $ARCH = arm64 ] && echo orca-linux-arm64.AppImage || echo orca-linux.AppImage)
+          gh release download v$V -R stablyai/orca-hourly -p $A; chmod +x $A; ./$A --appimage-extract >/dev/null
+          { ls -l $A ~/pkg; find squashfs-root -path '*node-runtime*' -type f -exec ls -l {} +; ls -l squashfs-root/orca-ide squashfs-root/resources/runtime/bun-aot; du -sm squashfs-root /opt/Orca; find /opt/Orca -name node -type f; } | tee ~/out/sizes.txt
+          N=$(find squashfs-root -path '*node-runtime/bin/node'); [ -n "$N" ] && { mkdir one; cp $N one/; sudo apt-get install -y -qq squashfs-tools >/dev/null; unsquashfs -s $A 2>/dev/null | head -20 || true; for c in zstd xz gzip; do mksquashfs one one.$c -comp $c -quiet -noappend >/dev/null; ls -l one.$c; done; } | tee -a ~/out/sizes.txt
+          cd; rm -rf ~/img
+      - name: Run
+        env: { DISPLAY: ':99', PW_TEST_SCREENSHOT_NO_FONTS_READY: '1' }
+        run: |
+          export XDG_RUNTIME_DIR=/run/user/$(id -u) LAB_XDG=/run/user/$(id -u) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus
+          B=/opt/Orca/resources/runtime/bun-aot; red=0; i=0
+          [ -d /tmp/corpus ] || node lab/svc/history.mjs /tmp/corpus
+          for arm in $ORDER; do
+            i=$((i+1)); export ARM=${arm%2} LABHOME=$HOME/p/$i OUT=$HOME/out/$i-$arm APPBIN=$PWD/lab/svc/appbin.sh; mkdir -p $LABHOME $OUT; echo "=== $i $arm"
+            timeout 3600 node lab/svc/press.mjs < /dev/null || red=1
+            cp -r $LABHOME/.config/orca/logs $OUT/applogs 2>/dev/null || true
+            pkill -9 -f daemon-entry || true; pkill -9 -f orca-terminal-host || true; pkill -9 -x orca-ide || true; sleep 3; rm -rf $LABHOME || true
+          done; exit $red
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: { name: 'press-${{ matrix.job.arch }}-${{ matrix.job.round }}', path: ~/out, retention-days: 14 }
