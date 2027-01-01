@@ -1,1 +1,1 @@
-{ "trial": "1", "caps": "700 550 400", "jobs": [ { "arch": "x64", "round": 2, "order": "bun node" }, { "arch": "arm64", "round": 1, "order": "node bun" } ] }
+{"trial": "", "caps": "700 550 400", "jobs": [{"arch": "x64", "round": 1, "order": "node bun node2 bun2"}, {"arch": "x64", "round": 2, "order": "bun node2 bun2 node"}, {"arch": "x64", "round": 3, "order": "node2 bun2 bun node"}, {"arch": "arm64", "round": 1, "order": "node bun node2 bun2"}, {"arch": "arm64", "round": 2, "order": "bun node2 bun2 node"}, {"arch": "arm64", "round": 3, "order": "node2 bun2 bun node"}]}
