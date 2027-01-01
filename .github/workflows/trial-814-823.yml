@@ -1,0 +1,91 @@
+name: Trial 814 823
+
+on:
+  push:
+    branches: [clean-trial-814-823]
+
+permissions:
+  contents: read
+
+jobs:
+  workerd:
+    name: workerd ${{ matrix.round }} busy=${{ matrix.busy }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        round: [1, 2, 3]
+        busy: [0, 2]
+    defaults:
+      run:
+        working-directory: cloud
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-pnpm
+        with:
+          package-json-file: cloud/package.json
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build:libs
+      # busy=2: two spinning processes per core beside the suites.
+      - run: |
+          for i in $(seq 1 $(( $(nproc) * BUSY ))); do (while :; do :; done) & done
+          for suite in test:slots test:mvp-object test:ingress-e2e test:g1-local; do
+            start=$SECONDS
+            pnpm --filter @orca-cloud/relay-edge "$suite" || code=1
+            echo "TIME $suite $((SECONDS - start))s load $(cut -d' ' -f1 /proc/loadavg)"
+          done
+          kill $(jobs -p) 2>/dev/null || true
+          exit "${code:-0}"
+        env:
+          BUSY: ${{ matrix.busy }}
+          WRANGLER_SEND_METRICS: 'false'
+
+  platform:
+    name: platform ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            files: >-
+              src/main/codex/history/shared-store/codex-thread-writer-locks.test.ts
+              src/main/filesystem/open-file-check.test.ts
+              src/main/managed-server/install/remote-install-lock-holder-commands.test.ts
+              src/main/providers/shell-launch/windows/shell-fallback-chain.test.ts
+              src/main/pty/shell-startup/omp-shell-wrapper.test.ts
+          - os: macos-15
+            files: >-
+              src/main/agent-hooks/installation/scripts/hook-token-argv-isolation.test.ts
+              src/main/browser/network/tunnels/darwin-socket-owner-helper.test.ts
+              src/main/filesystem/open-file-check.test.ts
+              src/main/provider-process/provider-exec-tree-teardown.integration.test.ts
+              src/main/runtime/agent-session/ownership/agent-session-process-identity-probe.test.ts
+              src/main/updater/serve-update-handoff.test.ts
+              src/main/workspaces/removal/execution/dead-worktree-removal.test.ts
+    env:
+      ORCA_BACKGROUND_LAUNCH: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install-node-dependencies
+        with:
+          native-runtime: node
+      - name: Each file on its own, every case named
+        shell: bash
+        run: |
+          for file in ${{ matrix.files }}; do
+            start=$SECONDS
+            node node_modules/vitest/vitest.mjs run --config config/vitest.config.ts "$file" --reporter=verbose || code=1
+            echo "TIME $file $((SECONDS - start))s"
+          done
+          exit "${code:-0}"

@@ -15,6 +15,10 @@ import {
   encodeRelayPhoneAuthHeader
 } from '../../../../src/shared/remote-runtime/relay/mobile-relay-phone-protocol'
 import {
+  RELAY_HOST_DATA_GENERATION_HEADER,
+  RELAY_HOST_DATA_TICKET_HEADER
+} from '@orca-cloud/relay-contract'
+import {
   DIRECTOR,
   EPOCH,
   ORIGIN,
@@ -33,6 +37,7 @@ import {
   waitFor,
   type Host
 } from './harness-mvp-object'
+import { SPLICE_SLOTS } from '../src/splice-slot'
 
 // Longer than the 10 s after which workerd puts an idle object to sleep.
 const SILENT_MS = 16_000
@@ -192,9 +197,10 @@ async function deadSockets(key: KeyLike): Promise<void> {
   await sleep(SILENT_MS + 1_000)
   const stranger = await dialAs('c')
   const startsAfter = log.split('SPLICE_START').length
+  // 32 even splices fill every slot object; only the talker's stays awake.
   record(
     'S2 idle splice objects slept: the next full-host check started them again',
-    startsAfter - startsBefore >= 7,
+    startsAfter - startsBefore >= SPLICE_SLOTS - 1,
     `starts=${startsAfter - startsBefore}`
   )
   record(
@@ -277,6 +283,48 @@ async function deadSockets(key: KeyLike): Promise<void> {
   rebound.client.closeNow()
 }
 
+// One ticket, two data sockets at once: a second one would receive the phone's frames too.
+async function oneDataSocket(key: KeyLike): Promise<void> {
+  const host = newHost()
+  const token = b64url(randomBytes(32))
+  await assign(host.relayHostId, 'edge', EPOCH, [])
+  const desktop = control(host, await mint(key, host.relayHostId))
+  const { generation } = await desktop.client.connect()
+  await desktop.client.installCredential({
+    reqId: 'install-a',
+    relayDeviceId: 'a',
+    newResumeTokenHash: sha(token),
+    authorization: { mode: 'authenticated-direct', directAuthId: 'direct-a' }
+  })
+  const phone = dial(host, token)
+  await waitFor(() => desktop.events.opens.length > 0, 5_000)
+  const { connId, connTicket } = desktop.events.opens[0] as { connId: string; connTicket: string }
+  const closes = [0, 0]
+  const sockets = closes.map((_, i) => {
+    const ws = new WebSocket(`${WS_ORIGIN}/v1/host/data/${connId}`, {
+      headers: {
+        [RELAY_HOST_DATA_TICKET_HEADER]: connTicket,
+        [RELAY_HOST_DATA_GENERATION_HEADER]: String(generation)
+      }
+    })
+    ws.on('message', (raw, binary) => ws.send(raw, { binary }))
+    ws.on('close', (code) => (closes[i] = code))
+    ws.on('error', () => {})
+    return ws
+  })
+  const { ws, outcome } = await phone
+  await waitFor(() => closes.some(Boolean), 2_000)
+  record(
+    'S5 one of two simultaneous data sockets gets the connection, the other closes 4401',
+    outcome === 'admitted' && [...closes].sort().join() === '0,4401',
+    `phone=${outcome} closes=${closes.join()}`
+  )
+  for (const socket of [ws, ...sockets]) {
+    socket.terminate()
+  }
+  desktop.client.closeNow()
+}
+
 async function rollback(
   key: KeyLike,
   oldApp: string,
@@ -335,6 +383,7 @@ async function main(): Promise<void> {
   let stop = await startEdge(app, 'test/slots-worker.ts', stateDir, jwks, true)
   try {
     await deadSockets(privateKey)
+    await oneDataSocket(privateKey)
     if (oldApp) {
       await rollback(privateKey, oldApp, async (old) => {
         await stop()

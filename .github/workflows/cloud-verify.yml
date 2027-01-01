@@ -257,3 +257,29 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
+
+  # The edge in the real Workers runtime. One after another: the suites share one .dev.vars file.
+  workerd:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft != true
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-pnpm
+        with:
+          package-json-file: cloud/package.json
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build:libs
+      # Not connector-wake's test:protocol: it needs the country file wrangler downloads from Cloudflare.
+      - run: pnpm --filter @orca-cloud/relay-edge test:workerd
+        env:
+          WRANGLER_SEND_METRICS: 'false'
