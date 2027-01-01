@@ -1,0 +1,37 @@
+name: Trial 829 late report
+
+on:
+  push:
+    branches: [trial-829-windows-late-report]
+
+permissions:
+  contents: read
+
+jobs:
+  late-report:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+      - shell: bash
+        env:
+          ORCA_HOOK_BUILD_VERSION: 0.0.0
+          CARGO_PROFILE_TEST_DEBUG: '0'
+        run: |
+          cd native
+          t=windows-agent-hook/tests/hook_cli.rs
+          cp $t new.rs
+          git show HEAD~2:native/$t | sed 's|^    assert!(reqs\[0\].starts_with("POST /hook-late HTTP/1.1\\r\\n"));$|    assert!(reqs[0].starts_with("POST /hook-late HTTP/1.1\\r\\n"), "got: {:?} after {:?}", reqs[0], run.elapsed);|' > old.rs
+          grep -c 'got: {:?} after' old.rs
+          for v in old new; do
+            cp $v.rs $t; cargo test --locked --no-run --manifest-path windows-agent-hook/Cargo.toml --message-format=json 2>build.log > $v.json || { cat build.log; exit 1; }
+            exe=$(grep '"name":"hook_cli"' $v.json | grep -o '"executable":"[^"]*"' | tail -1 | cut -d'"' -f4 | sed 's|\\\\|/|g'); mkdir -p bin; cp "$exe" bin/$v.exe; ls -la bin
+          done
+          run() { # version, parallel, seconds
+            n=0; f=0; rm -f fails; end=$((SECONDS+$3))
+            while [ $SECONDS -lt $end ]; do ps=(); for i in $(seq $2); do ./bin/$1.exe late --test-threads=1 > r$i 2>&1 & ps+=($!); ./bin/$1.exe post_skips --test-threads=1 > s$i 2>&1 & ps+=($!); done
+              for p in "${ps[@]}"; do n=$((n+1)); wait $p || f=$((f+1)); done; grep -hA3 'panicked at' r* s* >> fails || true; done
+            echo "== $1, $2 at once x2: runs $n, failed $f"; grep -hv 'RUST_BACKTRACE\|^--\|panicked at' fails | sort | uniq -c | sort -rn | head -12 || true; grep -ho 'panicked at [^ ]*' fails | sort | uniq -c || true; }
+          for p in 1 8 24; do run old $p 110; run new $p 110; done
