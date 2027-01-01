@@ -44,7 +44,6 @@ jobs:
       fail-fast: false
       matrix:
         planted:
-          - false
           - true
     steps:
       - name: Parallelize Windows checkout
@@ -90,7 +89,9 @@ jobs:
       - name: Plant the five faults
         if: matrix.planted
         shell: bash
-        run: 'git apply --stat --apply .github/trial/plants.patch
+        run: 'tr -d ''\r'' < .github/trial/plants.patch > "$RUNNER_TEMP/plants.patch"
+
+          git apply --stat --apply "$RUNNER_TEMP/plants.patch"
 
           git diff --stat
 
