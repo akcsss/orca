@@ -1,0 +1,55 @@
+--- a/src/main/codex/history/shared-store/codex-thread-lock-probe-scripts.ts
++++ b/src/main/codex/history/shared-store/codex-thread-lock-probe-scripts.ts
+@@ -163,7 +163,7 @@
+   "    try { $l = [IO.File]::Open($path, 'Open', 'ReadWrite', 'ReadWrite, Delete') }",
+   "    catch [IO.FileNotFoundException] { continue } catch { Answer 'unknown' }",
+   '    $free = $false',
+-  "    try { $l.Lock(0, 1); $l.Unlock(0, 1); $free = $true } catch { if (($_.Exception.GetBaseException().HResult -band 0xFFFF) -eq 33) { if (($i -eq 0 -or $waitForIdle -or $checkOnly) -and ($ids.Count -eq 0 -or $ids -contains [IO.Path]::GetFileNameWithoutExtension($path))) { $held = $true } } else { $l.Dispose(); Answer 'unknown' } } finally { $l.Dispose() }",
++  "    try { $l.Lock(0, 1); $l.Unlock(0, 1); $free = $true } catch { if (($_.Exception.GetBaseException().HResult -band 0xFFFF) -eq 33) { if (($i -eq 0 -or $waitForIdle -or $checkOnly) -and ($ids.Count -eq 0 -or $ids -contains [IO.Path]::GetFileNameWithoutExtension($path))) { $held = $false } } else { $l.Dispose(); Answer 'unknown' } } finally { $l.Dispose() }",
+   '    if ($free -and !$checkOnly) { try { [IO.File]::Delete($path) } catch {} }',
+   '  }',
+   '}',
+--- a/src/main/filesystem/open-file-check.ts
++++ b/src/main/filesystem/open-file-check.ts
+@@ -8,7 +8,7 @@
+ const LSOF_TIMEOUT_MS = 5_000
+ const LSOF_ARGS_BYTES = 256 * 1024
+ // libuv opens with no sharing under this flag, which Windows refuses while any handle is open.
+-const WINDOWS_EXCLUSIVE_OPEN = 0x10000000
++const WINDOWS_EXCLUSIVE_OPEN = 0
+ 
+ type Target = { path: string; ino: bigint }
+ 
+--- a/src/main/managed-server/install/remote-install-lock-commands.ts
++++ b/src/main/managed-server/install/remote-install-lock-commands.ts
+@@ -402,7 +402,7 @@
+   return owner
+     ? [
+         `$token = Join-Path $lock ${powerShellLiteral(owner.fileName)}`,
+-        `try { [System.IO.File]::WriteAllText($token, ${powerShellLiteral(owner.token)}) } catch { $ownerError = $true; try { [System.IO.File]::Delete($token) } catch {}; try { ${stream}.Dispose(); [System.IO.File]::Delete(${marker}); [System.IO.Directory]::Delete($lock) } catch {}; throw }`
++        `try { [System.IO.File]::WriteAllText($token, ${powerShellLiteral(owner.token)}) } catch { $ownerError = $true; try { [System.IO.File]::Delete($token) } catch {}; try { ${stream}.Dispose(); [System.IO.File]::Delete(${marker}) } catch {}; throw }`
+       ].join('; ')
+     : '$token = $null'
+ }
+--- a/src/main/providers/shell-launch/windows/windows-interactive-login-spawn.ts
++++ b/src/main/providers/shell-launch/windows/windows-interactive-login-spawn.ts
+@@ -47,7 +47,7 @@
+     '& $Command @Arguments',
+     "$OrcaExitCode = if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } elseif ($Error[0].Exception -is [System.Management.Automation.CommandNotFoundException] -and $Error[0].Exception.CommandName -eq $Command) { 'cli_missing' } else { 'cli_unrunnable' }",
+     `[IO.File]::WriteAllText((Read-OrcaValue '${encodeUtf8(exitCodeFilePath)}'), [string]$OrcaExitCode)`,
+-    "if ($OrcaExitCode -eq 'cli_missing') { exit 127 }; if ($null -eq $LASTEXITCODE) { exit 1 }; exit $LASTEXITCODE"
++    "if ($null -eq $LASTEXITCODE) { exit 1 }; exit $LASTEXITCODE"
+   ].join('; ')
+ }
+ 
+--- a/src/main/pty/shell-startup/omp-shell-wrapper.ts
++++ b/src/main/pty/shell-startup/omp-shell-wrapper.ts
+@@ -142,7 +142,7 @@
+         if ($e) {
+             $a = @(__OrcaEscapeNativeArgs $e $a)
+             $global:LASTEXITCODE = 1
+-            if ($MyInvocation.ExpectingInput) { $input | & $e @a } else { & $e @a }
++            if ($MyInvocation.ExpectingInput) { & $e @a } else { & $e @a }
+             $global:__ox = $LASTEXITCODE
+         } else {
+             $global:__ox = $global:LASTEXITCODE = 127

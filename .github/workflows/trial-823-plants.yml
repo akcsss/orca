@@ -1,0 +1,107 @@
+name: Trial 823 plants
+'on':
+  push:
+    branches:
+      - clean-trial-823-plants
+permissions:
+  contents: read
+env:
+  ORCA_INSTALL_PATHS: '/*
+
+    !/*/
+
+    /.github/actions/
+
+    /config/
+
+    !/config/reliability-gates.jsonc
+
+    /mobile/pnpm-lock.yaml
+
+    /native/
+
+    /resources/build/icon.ico
+
+    /src/packages/
+
+    /src/shared/archives/
+
+    /src/shared/filesystem/
+
+    /src/shared/node-runtime/
+
+    /src/shared/remote-runtime/orcad-distribution/
+
+    '
+  ORCA_COMPAT_OLD_RELEASE: 1.4.304
+  ORCA_COMPAT_OLD_RELEASE_SHA512: GNKISpvfZtbN1Wu8F5V5NeJxEbJAypSKS/nDnoIk+0pybkJBxKDYPYJ3lVMvlZupdbzZJlciAAxTTtUmwH5J4g==
+jobs:
+  windows:
+    name: windows planted=${{ matrix.planted }}
+    runs-on: windows-2022
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        planted:
+          - false
+          - true
+    steps:
+      - name: Parallelize Windows checkout
+        shell: bash
+        run: git config --global checkout.workers 0
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Prepare pinned Rust toolchain
+        id: windows-toolchain
+        background: true
+        shell: bash
+        run: node config/scripts/native-build/windows/windows-rust-build-scope.mjs >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/install-node-dependencies
+        id: deps
+        with:
+          restore-xterm-build: 'true'
+          defer-workspace-build: 'true'
+      - name: Build internal packages
+        id: workspace-packages
+        background: true
+        shell: bash
+        run: pnpm run build:packages
+      - wait: windows-toolchain
+      - uses: ./.github/actions/prepare-windows-package-rust
+        with:
+          restore-only: 'true'
+          toolchain: ${{ steps.windows-toolchain.outputs.toolchain }}
+          app-version: ${{ steps.windows-toolchain.outputs.app-version }}
+      - name: Build Windows helpers and test the agent hook
+        id: windows-rust
+        background: true
+        shell: bash
+        run: bash .github/actions/prepare-windows-package-rust/build.sh
+      - wait: workspace-packages
+      - uses: ./.github/actions/prepare-native-runtime
+        with:
+          native-runtime: node
+          node-version: ${{ steps.deps.outputs.node-version }}
+          persist-native-cache: 'false'
+      - wait: windows-rust
+      - name: Plant the five faults
+        if: matrix.planted
+        shell: bash
+        run: 'git apply --stat --apply .github/trial/plants.patch
+
+          git diff --stat
+
+          '
+      - name: Test Windows-specific boundaries
+        env:
+          ORCA_BACKGROUND_LAUNCH: '1'
+        run: '$files = node config/scripts/workflow/source-routing/pr-package-test-paths.mjs
+
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          node node_modules/vitest/vitest.mjs run --config config/vitest.config.ts --reporter=verbose @files
+
+          '
