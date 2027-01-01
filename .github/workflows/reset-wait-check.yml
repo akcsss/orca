@@ -1,0 +1,56 @@
+name: Reset wait check
+on:
+  push:
+    branches: [reset-wait-check]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 110
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, part: 1 }
+          - { os: ubuntu-24.04, part: 2 }
+          - { os: ubuntu-24.04, part: 3 }
+          - { os: macos-15, part: 1 }
+          - { os: macos-15, part: 2 }
+          - { os: macos-15, part: 3 }
+          - { os: macos-15, part: 4 }
+          - { os: macos-15, part: 5 }
+          - { os: macos-15, part: 6 }
+    env:
+      ORCA_BACKGROUND_LAUNCH: '1'
+      ORCA_BUILD_OUTPUT_CACHE: '0'
+      ORCA_TELEMETRY_DISABLED: '1'
+      NEW: feb339977ae22667eb8b32271b204f820b0576bf
+      OLD: 052cf76384035b685e5e90ae4c6b41cf054bb722
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - run: |
+          echo "STARTED=$(date +%s)" >> "$GITHUB_ENV"
+          cp -R reset-wait-check "$RUNNER_TEMP/check"
+          mkdir "$RUNNER_TEMP/results"
+          git fetch --quiet --depth=1 https://github.com/stablyai/orca.git $NEW
+          git checkout -q --detach $NEW
+          test "$(git rev-parse HEAD)" = $NEW
+      - uses: ./.github/actions/install-node-dependencies
+        with:
+          native-runtime: electron
+          cache-pnpm-store: 'false'
+          persist-native-cache: 'false'
+      - name: Prepare builds
+        run: bash "$RUNNER_TEMP/check/build.sh" $OLD $NEW
+      - name: Check runs at a limit
+        run: bash "$RUNNER_TEMP/check/protect.sh" ${{ matrix.part }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results-${{ matrix.os }}-${{ matrix.part }}
+          path: ${{ runner.temp }}/results
+          retention-days: 2
